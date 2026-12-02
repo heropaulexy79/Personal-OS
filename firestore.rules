@@ -126,6 +126,18 @@ service cloud.firestore {
       allow update: if isResourceOwner() && isIncomingOwner();
     }
 
+    // Approval requests (created by server/Admin SDK; owner read-only on client, decisions go through verified server API)
+    match /approvalRequests/{requestId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    // Scheduled workflow records (server/Admin SDK writes only; owner read-only)
+    match /scheduledWorkflows/{workflowId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
     // Ayo activity logs (server/Admin SDK writes only; owner read-only)
     match /agentActivityLogs/{logId} {
       allow read: if isResourceOwner();

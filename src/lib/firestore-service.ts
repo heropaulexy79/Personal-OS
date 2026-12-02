@@ -14,7 +14,15 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { createEmptyWorkspace } from "./demo-data";
-import type { Commitment, Task, WorkspaceData } from "@/types";
+import type {
+  AgentActivityLog,
+  ApprovalRequest,
+  Commitment,
+  DailyPlan,
+  ScheduledWorkflow,
+  Task,
+  WorkspaceData,
+} from "@/types";
 
 const USER_COLLECTIONS = [
   "visions",
@@ -31,6 +39,9 @@ const USER_COLLECTIONS = [
   "weeklyReviews",
   "aiConversations",
   "commitments",
+  "approvalRequests",
+  "scheduledWorkflows",
+  "agentActivityLogs",
 ] as const;
 
 export type UserCollectionName = (typeof USER_COLLECTIONS)[number];
@@ -92,6 +103,11 @@ export async function loadUserWorkspaceFromFirestore(
     weeklyReviews: (map.weeklyReviews as WorkspaceData["weeklyReviews"]) || [],
     aiConversations: (map.aiConversations as WorkspaceData["aiConversations"]) || [],
     commitments: (map.commitments as WorkspaceData["commitments"]) || [],
+    approvalRequests: (map.approvalRequests as WorkspaceData["approvalRequests"]) || [],
+    scheduledWorkflows: (map.scheduledWorkflows as WorkspaceData["scheduledWorkflows"]) || [],
+    agentActivityLogs: ((map.agentActivityLogs as WorkspaceData["agentActivityLogs"]) || []).sort(
+      (a, b) => (b.timestamp || "").localeCompare(a.timestamp || "")
+    ),
   };
 }
 
@@ -206,6 +222,79 @@ export async function upsertCommitmentWithConflictGuard(
     tx.set(ref, stripUndefined(commitment), { merge: true });
     return { status: "saved" as const, commitment };
   });
+}
+
+export function subscribeToUserApprovals(
+  userId: string,
+  onApprovals: (items: ApprovalRequest[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, "approvalRequests"), where("userId", "==", userId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ ...(d.data() as ApprovalRequest), id: d.id }))
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+      onApprovals(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribeToUserActivityLogs(
+  userId: string,
+  onLogs: (items: AgentActivityLog[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, "agentActivityLogs"), where("userId", "==", userId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ ...(d.data() as AgentActivityLog), id: d.id }))
+        .sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""))
+        .slice(0, 200);
+      onLogs(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribeToUserWorkflows(
+  userId: string,
+  onWorkflows: (items: ScheduledWorkflow[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, "scheduledWorkflows"), where("userId", "==", userId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({ ...(d.data() as ScheduledWorkflow), id: d.id }));
+      onWorkflows(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribeToUserDailyPlans(
+  userId: string,
+  onPlans: (items: DailyPlan[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, "dailyPlans"), where("userId", "==", userId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({ ...(d.data() as DailyPlan), id: d.id }));
+      onPlans(items);
+    },
+    (err) => onError?.(err)
+  );
 }
 
 export async function upsertUserSingleton(

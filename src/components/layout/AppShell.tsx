@@ -21,6 +21,7 @@ import {
   Plus,
   RotateCcw,
   Settings,
+  ShieldAlert,
   Sparkles,
   Sun,
   Target,
@@ -37,6 +38,8 @@ import { Badge, Button } from "@/components/ui/primitives";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/executive", label: "Executive", icon: Compass },
+  { href: "/ayo", label: "Ayo Control", icon: ShieldAlert },
   { href: "/vision", label: "My Vision", icon: Compass },
   { href: "/goals", label: "Goals", icon: Target },
   { href: "/planner", label: "Daily Planner", icon: CalendarDays },

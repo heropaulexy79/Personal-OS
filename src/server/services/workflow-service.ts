@@ -1,0 +1,123 @@
+import { getAdminDb } from "@/server/firebase-admin";
+import type { ScheduledWorkflow, WorkflowKey } from "@/types";
+
+if (typeof window !== "undefined") {
+  throw new Error(
+    "src/server/services/workflow-service.ts must never be imported in browser code."
+  );
+}
+
+export const ALLOWED_WORKFLOW_KEYS: Record<WorkflowKey, string> = {
+  daily_briefing: "Daily Executive Briefing",
+  evening_checkin: "Evening Check-In",
+  weekly_executive_review: "Weekly Executive Review",
+  overdue_commitment_watchdog: "Overdue Commitment Watchdog",
+};
+
+export function isAllowedWorkflowKey(key: string): key is WorkflowKey {
+  return Object.prototype.hasOwnProperty.call(ALLOWED_WORKFLOW_KEYS, key);
+}
+
+export class WorkflowServiceError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface WorkflowRepository {
+  getUserTimezone(userId: string): Promise<string>;
+  getWorkflow(id: string): Promise<ScheduledWorkflow | null>;
+  saveWorkflow(wf: ScheduledWorkflow): Promise<void>;
+}
+
+function stripUndefined<T>(obj: T): T {
+  if (obj === null || typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) return obj.map(stripUndefined) as unknown as T;
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (v !== undefined) clean[k] = stripUndefined(v);
+  }
+  return clean as T;
+}
+
+export class FirestoreWorkflowRepository implements WorkflowRepository {
+  async getUserTimezone(userId: string): Promise<string> {
+    const db = getAdminDb();
+    const snap = await db.collection("userPreferences").doc(userId).get();
+    const tz = snap.exists ? (snap.data()?.timezone as string | undefined) : undefined;
+    return tz && tz.trim() ? tz.trim() : "UTC";
+  }
+
+  async getWorkflow(id: string): Promise<ScheduledWorkflow | null> {
+    const db = getAdminDb();
+    const snap = await db.collection("scheduledWorkflows").doc(id).get();
+    if (!snap.exists) return null;
+    return { ...(snap.data() as ScheduledWorkflow), id: snap.id };
+  }
+
+  async saveWorkflow(wf: ScheduledWorkflow): Promise<void> {
+    const db = getAdminDb();
+    await db
+      .collection("scheduledWorkflows")
+      .doc(wf.id)
+      .set(stripUndefined(wf), { merge: true });
+  }
+}
+
+export interface RecordWorkflowRunInput {
+  runId: string;
+  status: "success" | "failed" | "skipped";
+  summary: string;
+  deliveryChannel?: "telegram" | "whatsapp" | "web";
+}
+
+export async function recordWorkflowRunForUser(
+  userId: string,
+  rawKey: string,
+  input: RecordWorkflowRunInput,
+  options?: { repo?: WorkflowRepository; now?: Date }
+): Promise<{ workflow: ScheduledWorkflow; idempotentReplay: boolean }> {
+  if (!isAllowedWorkflowKey(rawKey)) {
+    throw new WorkflowServiceError(
+      400,
+      "invalid_workflow_key",
+      `Workflow key "${rawKey}" is not in the allowlist.`
+    );
+  }
+
+  const repo = options?.repo || new FirestoreWorkflowRepository();
+  const id = `wf_${userId}_${rawKey}`;
+  const [timezone, existing] = await Promise.all([
+    repo.getUserTimezone(userId),
+    repo.getWorkflow(id),
+  ]);
+
+  if (existing && existing.userId === userId && existing.lastRunId === input.runId.trim()) {
+    return { workflow: existing, idempotentReplay: true };
+  }
+
+  const nowIso = (options?.now || new Date()).toISOString();
+  const updated: ScheduledWorkflow = {
+    id,
+    userId,
+    workflowKey: rawKey,
+    label: ALLOWED_WORKFLOW_KEYS[rawKey],
+    enabled: existing?.enabled ?? false,
+    timezone,
+    deliveryChannel: input.deliveryChannel || existing?.deliveryChannel,
+    lastRunId: input.runId.trim(),
+    lastRunAt: nowIso,
+    lastRunStatus: input.status,
+    lastRunSummary: input.summary.trim().slice(0, 400),
+    runCount: (existing?.runCount ?? 0) + 1,
+    updatedAt: nowIso,
+  };
+
+  await repo.saveWorkflow(updated);
+  return { workflow: updated, idempotentReplay: false };
+}
+

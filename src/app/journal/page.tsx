@@ -511,8 +511,19 @@ export default function JournalPage() {
                       {wr.habitConsistencyPct}% routines
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {wr.aiGenerated && <Badge tone="accent">AI Assisted</Badge>}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {wr.generatedBy === "ayo" && <Badge tone="accent">Prepared by Ayo</Badge>}
+                    {wr.aiGenerated && wr.generatedBy !== "ayo" && (
+                      <Badge tone="accent">AI Assisted</Badge>
+                    )}
+                    {wr.manuallyEdited && <Badge tone="success">Reviewed & Edited</Badge>}
+                    {(wr.commitmentsKeptCount !== undefined ||
+                      wr.commitmentsMissedCount !== undefined) && (
+                      <Badge tone="neutral">
+                        Commitments: {wr.commitmentsKeptCount ?? 0} kept ·{" "}
+                        {wr.commitmentsMissedCount ?? 0} missed
+                      </Badge>
+                    )}
                     <button
                       onClick={() => {
                         setEditingReviewId(wr.id);

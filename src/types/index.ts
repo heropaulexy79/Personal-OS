@@ -158,6 +158,34 @@ export interface TimeBlock {
   isFixed?: boolean;
 }
 
+export interface DailyBriefingItem {
+  id?: string;
+  title: string;
+  detail?: string;
+  dueDate?: string;
+  priority?: Priority;
+  type?: "task" | "goal" | "commitment" | "milestone";
+}
+
+export interface DailyBriefing {
+  date: string; // YYYY-MM-DD in user timezone
+  timezone: string;
+  generatedAt: string;
+  generatedBy: "ayo" | "web";
+  idempotencyKey?: string;
+  executiveSummary: string;
+  topPriorities: DailyBriefingItem[];
+  todayTasks: DailyBriefingItem[];
+  overdueAlerts: DailyBriefingItem[];
+  commitmentReminders: DailyBriefingItem[];
+  importantDeadlines: DailyBriefingItem[];
+  recommendedFocus: string;
+  estimatedWorkloadMinutes: number;
+  availableWorkMinutes: number;
+  warnings: string[];
+  deliveredVia?: Array<"telegram" | "whatsapp" | "web">;
+}
+
 export interface DailyPlan {
   id: string;
   userId: string;
@@ -165,6 +193,7 @@ export interface DailyPlan {
   focusTaskId?: string;
   intention?: string;
   aiSummary?: string;
+  briefing?: DailyBriefing;
   updatedAt: string;
 }
 
@@ -225,8 +254,72 @@ export interface WeeklyReview {
   areasNeedingAttention: string[];
   nextWeekAdjustments: string[];
   aiGenerated: boolean;
+  generatedBy?: "ayo" | "web";
+  manuallyEdited?: boolean;
+  commitmentsKeptCount?: number;
+  commitmentsMissedCount?: number;
+  commitmentsRenegotiatedCount?: number;
+  commitmentsOpenCount?: number;
+  accountabilityNotes?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+
+export interface ApprovalRequest {
+  id: string;
+  userId: string;
+  requestedBy: "ayo";
+  actionType: string;
+  summary: string;
+  rationale: string;
+  payload: Record<string, unknown>;
+  /** SHA-256 binding of actionType + canonical payload so approval cannot be reused for a different action. */
+  payloadHash: string;
+  status: ApprovalStatus;
+  expiresAt: string;
+  decidedAt?: string;
+  decidedBy?: string;
+  decidedVia?: "web" | "telegram" | "whatsapp";
+  consumedAt?: string;
+  createdAt: string;
+}
+
+export type WorkflowKey =
+  | "daily_briefing"
+  | "evening_checkin"
+  | "weekly_executive_review"
+  | "overdue_commitment_watchdog";
+
+export interface ScheduledWorkflow {
+  id: string;
+  userId: string;
+  workflowKey: WorkflowKey;
+  label: string;
+  enabled: boolean;
+  timezone: string;
+  deliveryChannel?: "telegram" | "whatsapp" | "web";
+  lastRunId?: string;
+  lastRunAt?: string;
+  lastRunStatus?: "success" | "failed" | "skipped";
+  lastRunSummary?: string;
+  runCount: number;
+  updatedAt: string;
+}
+
+export interface AgentActivityLog {
+  id: string;
+  userId: string;
+  actor: "ayo" | "user" | "system";
+  action: string;
+  resourceType: string;
+  resourceId?: string;
+  requestId: string;
+  channel: "telegram" | "whatsapp" | "cron" | "api" | "web";
+  status: "success" | "denied" | "error";
+  summary: string;
+  timestamp: string;
 }
 
 export interface AIProposedAction {
@@ -296,6 +389,9 @@ export interface WorkspaceData {
   weeklyReviews: WeeklyReview[];
   aiConversations: AIConversation[];
   commitments: Commitment[];
+  approvalRequests: ApprovalRequest[];
+  scheduledWorkflows: ScheduledWorkflow[];
+  agentActivityLogs: AgentActivityLog[];
   preferences: UserPreferences;
 }
 

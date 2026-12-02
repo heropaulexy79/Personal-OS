@@ -18,13 +18,18 @@ import {
   deleteAllUserData,
   loadUserWorkspaceFromFirestore,
   removeDocument,
+  subscribeToUserActivityLogs,
+  subscribeToUserApprovals,
   subscribeToUserCommitments,
+  subscribeToUserDailyPlans,
   subscribeToUserTasks,
+  subscribeToUserWorkflows,
   upsertCommitmentWithConflictGuard,
   upsertDocument,
   upsertTaskWithConflictGuard,
   upsertUserSingleton,
 } from "@/lib/firestore-service";
+import { authFetch } from "@/lib/api-client";
 import { todayISO, uid } from "@/lib/utils";
 import type {
   AIConversation,
@@ -127,6 +132,8 @@ interface OSContextValue {
   ) => Commitment;
   updateCommitment: (id: string, patch: Partial<Commitment>) => void;
   deleteCommitment: (id: string) => void;
+
+  decideApproval: (id: string, decision: "approved" | "rejected") => Promise<void>;
 
   updatePreferences: (patch: Partial<UserPreferences>) => void;
   updateProfile: (patch: { name?: string; role?: string }) => void;
@@ -313,6 +320,29 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
     );
     return () => unsubscribe();
   }, [shouldSyncFirestore, user, showToast]);
+
+  // Real-time Firestore synchronisation for Phase 4 command centre collections
+  useEffect(() => {
+    if (!shouldSyncFirestore || !user) return;
+    const unsubApprovals = subscribeToUserApprovals(user.uid, (approvalRequests) => {
+      setData((prev) => ({ ...prev, approvalRequests }));
+    });
+    const unsubLogs = subscribeToUserActivityLogs(user.uid, (agentActivityLogs) => {
+      setData((prev) => ({ ...prev, agentActivityLogs }));
+    });
+    const unsubWorkflows = subscribeToUserWorkflows(user.uid, (scheduledWorkflows) => {
+      setData((prev) => ({ ...prev, scheduledWorkflows }));
+    });
+    const unsubPlans = subscribeToUserDailyPlans(user.uid, (dailyPlans) => {
+      setData((prev) => ({ ...prev, dailyPlans }));
+    });
+    return () => {
+      unsubApprovals();
+      unsubLogs();
+      unsubWorkflows();
+      unsubPlans();
+    };
+  }, [shouldSyncFirestore, user]);
 
   const persistSafe = useCallback(
     (op: Promise<void>) => {
@@ -1002,7 +1032,12 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       setData((prev) => {
         const weeklyReviews = prev.weeklyReviews.map((w) => {
           if (w.id !== id) return w;
-          const updated = { ...w, ...patch, updatedAt: new Date().toISOString() };
+          const updated = {
+            ...w,
+            ...patch,
+            manuallyEdited: true,
+            updatedAt: new Date().toISOString(),
+          };
           if (shouldSyncFirestore) persistSafe(upsertDocument("weeklyReviews", updated));
           return updated;
         });
@@ -1186,6 +1221,52 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
     [shouldSyncFirestore, persistSafe, showToast]
   );
 
+  // ---- Approvals (Owner Decision) ----
+  const decideApproval = useCallback(
+    async (id: string, decision: "approved" | "rejected") => {
+      const nowIso = new Date().toISOString();
+      if (isDemo) {
+        setData((prev) => ({
+          ...prev,
+          approvalRequests: (prev.approvalRequests || []).map((a) => {
+            if (a.id !== id || a.status !== "pending") return a;
+            if (a.expiresAt <= nowIso) return { ...a, status: "expired" };
+            return {
+              ...a,
+              status: decision,
+              decidedAt: nowIso,
+              decidedBy: prev.profile.id,
+              decidedVia: "web",
+            };
+          }),
+        }));
+        showToast(`Approval request ${decision}`, "success");
+        return;
+      }
+
+      const res = await authFetch(`/api/approvals/${encodeURIComponent(id)}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json.error || "Could not record approval decision", "error");
+        return;
+      }
+      if (json.approval) {
+        setData((prev) => ({
+          ...prev,
+          approvalRequests: (prev.approvalRequests || []).map((a) =>
+            a.id === id ? json.approval : a
+          ),
+        }));
+      }
+      showToast(`Approval request ${decision}`, "success");
+    },
+    [isDemo, showToast]
+  );
+
   // ---- Preferences & Profile ----
   const updatePreferences = useCallback(
     (patch: Partial<UserPreferences>) => {
@@ -1304,6 +1385,7 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       createCommitment,
       updateCommitment,
       deleteCommitment,
+      decideApproval,
       updatePreferences,
       updateProfile,
       exportAllData,
@@ -1365,6 +1447,7 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       createCommitment,
       updateCommitment,
       deleteCommitment,
+      decideApproval,
       updatePreferences,
       updateProfile,
       exportAllData,
