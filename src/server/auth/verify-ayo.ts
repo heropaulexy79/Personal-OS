@@ -236,7 +236,8 @@ export type VerifyAyoResult =
         | "invalid_nonce"
         | "reused_nonce"
         | "invalid_signature"
-        | "insufficient_scope";
+        | "insufficient_scope"
+        | "nonce_store_error";
       message: string;
     };
 
@@ -379,7 +380,20 @@ export async function verifyAyoRequest(
   // 7. Claim nonce atomically to prevent replay attacks
   const nonceStore = options?.nonceStore || getDefaultNonceStore();
   const nonceHash = sha256Hex(`${config.targetUserId}:${nonce}`);
-  const claimed = await nonceStore.claim(nonceHash, nowMs + NONCE_TTL_MS);
+  let claimed: boolean;
+  try {
+    claimed = await nonceStore.claim(nonceHash, nowMs + NONCE_TTL_MS);
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : "Unknown store error";
+    console.error("[verifyAyoRequest] Nonce store / Firebase Admin error:", errMsg);
+    return {
+      ok: false,
+      status: 503,
+      code: "nonce_store_error",
+      message:
+        "Server authentication store failed. Verify Firebase Admin credentials (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY) in Vercel logs.",
+    };
+  }
   if (!claimed) {
     return {
       ok: false,

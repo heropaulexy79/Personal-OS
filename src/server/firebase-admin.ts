@@ -22,8 +22,11 @@ function cleanEnv(value?: string): string {
 function normalizePrivateKey(raw?: string): string {
   const cleaned = cleanEnv(raw);
   if (!cleaned) return "";
-  // Handle Vercel / dotenv escaped newlines as well as literal multiline PEM keys
-  return cleaned.replace(/\\n/g, "\n");
+  // Handle Vercel / dotenv escaped newlines (\n or \\n) as well as literal multiline PEM keys
+  return cleaned
+    .replace(/\\\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n");
 }
 
 export function getFirebaseAdminEnvStatus(): {
