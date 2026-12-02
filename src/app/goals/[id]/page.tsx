@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import { formatFriendlyDate, formatMinutes, todayISO } from "@/lib/utils";
 import {
   Badge,
@@ -165,7 +166,7 @@ export default function GoalDetailPage() {
     setAiLoading(true);
     setAiModalOpen(true);
     try {
-      const res = await fetch("/api/ai/goal-breakdown", {
+      const res = await authFetch("/api/ai/goal-breakdown", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

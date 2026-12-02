@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
+import { authenticateAIRequest } from "@/server/auth/verify-user";
 
 const DailyInsightSchema = z.object({
   date: z.string(),
@@ -22,6 +23,9 @@ const DailyInsightSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const authResult = await authenticateAIRequest(req, "daily-insight");
+  if (!authResult.ok) return authResult.response;
+
   try {
     const body = await req.json();
     const parsed = DailyInsightSchema.safeParse(body);
@@ -62,7 +66,7 @@ export async function POST(req: Request) {
       };
     };
 
-    if (!isGroqConfigured()) {
+    if (!authResult.allowLiveGroq || !isGroqConfigured()) {
       return NextResponse.json({
         mode: "mock",
         ...buildDataGroundedFallback(),

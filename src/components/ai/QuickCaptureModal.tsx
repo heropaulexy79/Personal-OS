@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { AlertTriangle, Check, Sparkles, Wand2 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import { todayISO } from "@/lib/utils";
 import { Badge, Button, Input, Modal, Select } from "@/components/ui/primitives";
 import type { Priority } from "@/types";
@@ -44,7 +45,7 @@ export function QuickCaptureModal() {
     if (!rawInput.trim()) return;
     setParsing(true);
     try {
-      const res = await fetch("/api/ai/quick-capture", {
+      const res = await authFetch("/api/ai/quick-capture", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

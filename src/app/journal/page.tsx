@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import { formatFriendlyDate, todayISO } from "@/lib/utils";
 import {
   Badge,
@@ -156,7 +157,7 @@ export default function JournalPage() {
   const handleGenerateWeeklyReview = async () => {
     setGeneratingReview(true);
     try {
-      const res = await fetch("/api/ai/weekly-review", {
+      const res = await authFetch("/api/ai/weekly-review", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

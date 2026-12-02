@@ -18,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import { formatMinutes, minutesToTime, timeToMinutes, todayISO } from "@/lib/utils";
 import {
   Badge,
@@ -174,7 +175,7 @@ export default function DailyPlannerPage() {
         goalTitle: data.goals.find((g) => g.id === t.goalId)?.title,
       }));
 
-      const res = await fetch("/api/ai/plan-day", {
+      const res = await authFetch("/api/ai/plan-day", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

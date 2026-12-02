@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import { usePWA } from "@/components/pwa/PWARegister";
 import {
   Badge,
@@ -63,9 +64,11 @@ export default function SettingsPage() {
   }, [data.profile.name, data.profile.role, data.preferences]);
 
   useEffect(() => {
-    fetch("/api/ai/status")
-      .then((r) => r.json())
-      .then((j) => setAiStatus(j as AIStatusInfo))
+    authFetch("/api/ai/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j) setAiStatus(j as AIStatusInfo);
+      })
       .catch(() => {});
   }, []);
 

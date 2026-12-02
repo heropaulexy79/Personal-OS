@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Send, Sparkles, X } from "lucide-react";
 import { subDays, format } from "date-fns";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import { todayISO, uid } from "@/lib/utils";
 import { Badge, Button } from "@/components/ui/primitives";
 import type { AIConversation, AIMessage, AIProposedAction } from "@/types";
@@ -71,9 +72,11 @@ export function AssistantPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch("/api/ai/status")
-      .then((r) => r.json())
-      .then((j) => setAiStatus({ configured: Boolean(j.configured), defaultModel: j.defaultModel }))
+    authFetch("/api/ai/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j) setAiStatus({ configured: Boolean(j.configured), defaultModel: j.defaultModel });
+      })
       .catch(() => {});
   }, []);
 
@@ -200,7 +203,7 @@ export function AssistantPanel({
     setSending(true);
 
     try {
-      const res = await fetch("/api/ai/chat", {
+      const res = await authFetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

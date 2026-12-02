@@ -118,6 +118,17 @@ service cloud.firestore {
       allow create: if isIncomingOwner();
       allow update: if isResourceOwner() && isIncomingOwner();
     }
+
+    // Ayo activity logs (server/Admin SDK writes only; owner read-only)
+    match /agentActivityLogs/{logId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    // Ayo replay-protection nonces (strictly server/Admin SDK only)
+    match /ayoNonces/{nonceId} {
+      allow read, write: if false;
+    }
   }
 }
 

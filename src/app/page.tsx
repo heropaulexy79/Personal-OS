@@ -20,6 +20,7 @@ import {
   Timer,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { authFetch } from "@/lib/api-client";
 import {
   calculateDailyExecutionScore,
   formatFriendlyDate,
@@ -188,7 +189,7 @@ export default function OverviewPage() {
       const scheduledGoalIds = new Set(todayTasks.map((t) => t.goalId).filter(Boolean));
       const neglectedGoal = activeGoals.find((g) => !scheduledGoalIds.has(g.id));
 
-      const res = await fetch("/api/ai/daily-insight", {
+      const res = await authFetch("/api/ai/daily-insight", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

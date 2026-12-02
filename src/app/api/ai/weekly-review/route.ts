@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
+import { authenticateAIRequest } from "@/server/auth/verify-user";
 
 const WeeklyReviewSchema = z.object({
   weekStart: z.string(),
@@ -19,6 +20,9 @@ const WeeklyReviewSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const authResult = await authenticateAIRequest(req, "weekly-review");
+  if (!authResult.ok) return authResult.response;
+
   try {
     const body = await req.json();
     const parsed = WeeklyReviewSchema.safeParse(body);
@@ -61,7 +65,7 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!isGroqConfigured()) {
+    if (!authResult.allowLiveGroq || !isGroqConfigured()) {
       return NextResponse.json({ mode: "mock", ...fallback });
     }
 

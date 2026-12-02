@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
+import { authenticateAIRequest } from "@/server/auth/verify-user";
 import { minutesToTime, timeToMinutes } from "@/lib/utils";
 
 const PlanDaySchema = z.object({
@@ -182,6 +183,9 @@ function buildAlgorithmicSchedule(input: z.infer<typeof PlanDaySchema>) {
 }
 
 export async function POST(req: Request) {
+  const authResult = await authenticateAIRequest(req, "plan-day");
+  if (!authResult.ok) return authResult.response;
+
   try {
     const body = await req.json();
     const parsed = PlanDaySchema.safeParse(body);
@@ -192,7 +196,7 @@ export async function POST(req: Request) {
     const input = parsed.data;
     const deterministic = buildAlgorithmicSchedule(input);
 
-    if (!isGroqConfigured()) {
+    if (!authResult.allowLiveGroq || !isGroqConfigured()) {
       return NextResponse.json({ mode: "mock", ...deterministic });
     }
 

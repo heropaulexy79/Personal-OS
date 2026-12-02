@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
+import { authenticateAIRequest } from "@/server/auth/verify-user";
 import { addDays, format } from "date-fns";
 
 const ChatSchema = z.object({
@@ -195,6 +196,9 @@ function buildSmartMockReply(
 }
 
 export async function POST(req: Request) {
+  const authResult = await authenticateAIRequest(req, "chat");
+  if (!authResult.ok) return authResult.response;
+
   try {
     const body = await req.json();
     const parsed = ChatSchema.safeParse(body);
@@ -204,7 +208,7 @@ export async function POST(req: Request) {
 
     const { message, history, workspaceContext, model } = parsed.data;
 
-    if (!isGroqConfigured()) {
+    if (!authResult.allowLiveGroq || !isGroqConfigured()) {
       const mock = buildSmartMockReply(message, workspaceContext);
       return NextResponse.json({
         mode: "mock",

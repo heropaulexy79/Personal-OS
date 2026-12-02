@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
+import { authenticateAIRequest } from "@/server/auth/verify-user";
 import { addDays, format, parseISO } from "date-fns";
 
 const GoalBreakdownSchema = z.object({
@@ -17,6 +18,9 @@ const GoalBreakdownSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const authResult = await authenticateAIRequest(req, "goal-breakdown");
+  if (!authResult.ok) return authResult.response;
+
   try {
     const body = await req.json();
     const parsed = GoalBreakdownSchema.safeParse(body);
@@ -88,7 +92,7 @@ export async function POST(req: Request) {
       ],
     };
 
-    if (!isGroqConfigured()) {
+    if (!authResult.allowLiveGroq || !isGroqConfigured()) {
       return NextResponse.json({ mode: "mock", ...fallback });
     }
 

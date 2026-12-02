@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
+import { authenticateAIRequest } from "@/server/auth/verify-user";
 import { addDays, format, nextFriday, nextMonday, parseISO } from "date-fns";
 
 const QuickCaptureSchema = z.object({
@@ -96,6 +97,9 @@ function heuristicParse(
 }
 
 export async function POST(req: Request) {
+  const authResult = await authenticateAIRequest(req, "quick-capture");
+  if (!authResult.ok) return authResult.response;
+
   try {
     const body = await req.json();
     const parsed = QuickCaptureSchema.safeParse(body);
@@ -106,7 +110,7 @@ export async function POST(req: Request) {
     const { input, today, projects, goals, categories, model } = parsed.data;
     const fallback = heuristicParse(input, today, projects, categories);
 
-    if (!isGroqConfigured()) {
+    if (!authResult.allowLiveGroq || !isGroqConfigured()) {
       return NextResponse.json({ mode: "mock", parsed: fallback });
     }
 
