@@ -5,7 +5,7 @@ import {
   initializeApp,
   type App,
 } from "firebase-admin/app";
-import { getAuth, type Auth } from "firebase-admin/auth";
+import type { Auth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 
 if (typeof window !== "undefined") {
@@ -91,6 +91,9 @@ function getOrInitAdminApp(): App {
 export function getAdminAuth(): Auth {
   if (!globalForFirebaseAdmin.__personalOsAdminAuth) {
     const app = getOrInitAdminApp();
+    // Lazy-load firebase-admin/auth so Firestore-only routes (/api/ayo/v1/*) never load jwks-rsa/jose
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getAuth } = require("firebase-admin/auth") as typeof import("firebase-admin/auth");
     globalForFirebaseAdmin.__personalOsAdminAuth = getAuth(app);
   }
   return globalForFirebaseAdmin.__personalOsAdminAuth;
