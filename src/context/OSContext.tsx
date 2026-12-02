@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { addDays, addMonths, format, parseISO } from "date-fns";
+import { buildNextRecurringTask } from "@/lib/recurrence";
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
@@ -18,7 +18,9 @@ import {
   deleteAllUserData,
   loadUserWorkspaceFromFirestore,
   removeDocument,
+  subscribeToUserTasks,
   upsertDocument,
+  upsertTaskWithConflictGuard,
   upsertUserSingleton,
 } from "@/lib/firestore-service";
 import { todayISO, uid } from "@/lib/utils";
@@ -248,6 +250,33 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
 
   const activeUserId = user?.uid || "demo_user";
   const shouldSyncFirestore = Boolean(user && !isDemo && isFirebaseConfigured);
+
+  // Real-time Firestore synchronisation for tasks (reflects Ayo server-side changes live)
+  useEffect(() => {
+    if (!shouldSyncFirestore || !user) return;
+    const unsubscribe = subscribeToUserTasks(
+      user.uid,
+      (incomingTasks) => {
+        setData((prev) => {
+          const prevSig = prev.tasks
+            .map((t) => `${t.id}:${t.updatedAt}:${t.status}`)
+            .sort()
+            .join("|");
+          const nextSig = incomingTasks
+            .map((t) => `${t.id}:${t.updatedAt}:${t.status}`)
+            .sort()
+            .join("|");
+          if (prevSig === nextSig) return prev;
+          return { ...prev, tasks: incomingTasks };
+        });
+      },
+      (err) => {
+        console.error("Real-time task listener error:", err);
+        showToast("Live task sync interrupted — reconnecting...", "error");
+      }
+    );
+    return () => unsubscribe();
+  }, [shouldSyncFirestore, user, showToast]);
 
   const persistSafe = useCallback(
     (op: Promise<void>) => {
@@ -511,18 +540,34 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       setData((prev) => {
         const tasks = prev.tasks.map((t) => {
           if (t.id !== id) return t;
+          const prevUpdatedAt = t.updatedAt;
           const updated: Task = {
             ...t,
             ...patch,
             updatedAt: new Date().toISOString(),
           };
-          if (shouldSyncFirestore) void upsertDocument("tasks", updated);
+          if (shouldSyncFirestore) {
+            void upsertTaskWithConflictGuard(updated, prevUpdatedAt)
+              .then((res) => {
+                if (res.status === "conflict") {
+                  setData((curr) => ({
+                    ...curr,
+                    tasks: curr.tasks.map((x) => (x.id === id ? res.serverTask : x)),
+                  }));
+                  showToast("Task was updated remotely — synced latest version");
+                }
+              })
+              .catch((err) => {
+                console.error("Firestore task update failed:", err);
+                showToast("Cloud sync error — check Firestore rules or connection", "error");
+              });
+          }
           return updated;
         });
         return { ...prev, tasks };
       });
     },
-    [shouldSyncFirestore]
+    [shouldSyncFirestore, showToast]
   );
 
   const toggleTaskComplete = useCallback(
@@ -532,6 +577,7 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
         let nextOccurrence: Task | null = null;
         const tasks = prev.tasks.map((t) => {
           if (t.id !== id) return t;
+          const prevUpdatedAt = t.updatedAt;
           const nextDone = t.status !== "done";
           const nowIso = new Date().toISOString();
           const updated: Task = {
@@ -540,36 +586,34 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
             completedAt: nextDone ? nowIso : undefined,
             updatedAt: nowIso,
           };
-          if (shouldSyncFirestore) persistSafe(upsertDocument("tasks", updated));
+          if (shouldSyncFirestore) {
+            void upsertTaskWithConflictGuard(updated, prevUpdatedAt)
+              .then((res) => {
+                if (res.status === "conflict") {
+                  setData((curr) => ({
+                    ...curr,
+                    tasks: curr.tasks.map((x) => (x.id === id ? res.serverTask : x)),
+                  }));
+                  showToast("Task was updated remotely — synced latest version");
+                }
+              })
+              .catch((err) => {
+                console.error("Firestore task toggle failed:", err);
+                showToast("Cloud sync error — check Firestore rules or connection", "error");
+              });
+          }
 
           if (nextDone && t.recurrence && t.recurrence !== "none") {
-            const base = t.dueDate ? parseISO(t.dueDate) : new Date();
-            let nextDate = addDays(base, 1);
-            if (t.recurrence === "weekdays") {
-              nextDate = addDays(base, 1);
-              while (nextDate.getDay() === 0 || nextDate.getDay() === 6) {
-                nextDate = addDays(nextDate, 1);
-              }
-            } else if (t.recurrence === "weekly") {
-              nextDate = addDays(base, 7);
-            } else if (t.recurrence === "monthly") {
-              nextDate = addMonths(base, 1);
+            const candidate = buildNextRecurringTask(updated, {
+              nowIso,
+              fallbackTodayISO: todayISO(),
+              deterministicId: true,
+            });
+            if (candidate && !prev.tasks.some((x) => x.id === candidate.id)) {
+              nextOccurrence = candidate;
+              spawnedTitle = `${candidate.title} (${candidate.dueDate})`;
+              if (shouldSyncFirestore) persistSafe(upsertDocument("tasks", candidate));
             }
-            const nextIsoDate = format(nextDate, "yyyy-MM-dd");
-            nextOccurrence = {
-              ...t,
-              id: uid("task"),
-              status: "todo",
-              dueDate: nextIsoDate,
-              scheduledDate: nextIsoDate,
-              actualMinutes: 0,
-              completedAt: undefined,
-              subtasks: t.subtasks.map((s) => ({ ...s, completed: false })),
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            };
-            spawnedTitle = `${t.title} (${nextIsoDate})`;
-            if (shouldSyncFirestore) persistSafe(upsertDocument("tasks", nextOccurrence));
           }
           return updated;
         });

@@ -4,14 +4,17 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
+  runTransaction,
   setDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { createEmptyWorkspace } from "./demo-data";
-import type { WorkspaceData } from "@/types";
+import type { Task, WorkspaceData } from "@/types";
 
 const USER_COLLECTIONS = [
   "visions",
@@ -96,6 +99,58 @@ export async function upsertDocument<T extends { id: string }>(
 ): Promise<void> {
   if (!db) return;
   await setDoc(doc(db, collectionName, data.id), stripUndefined(data), { merge: true });
+}
+
+/**
+ * Real-time Firestore listener for the authenticated user's tasks collection.
+ * Keeps open browser sessions synchronized with server-side Ayo task changes.
+ */
+export function subscribeToUserTasks(
+  userId: string,
+  onTasks: (tasks: Task[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, "tasks"), where("userId", "==", userId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const tasks = snap.docs
+        .map((d) => ({ ...(d.data() as Task), id: d.id }))
+        .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+      onTasks(tasks);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+/**
+ * Writes a task update inside a Firestore transaction with optimistic concurrency control.
+ * Prevents stale client state from silently overwriting a newer server-side update (e.g. from Ayo).
+ */
+export async function upsertTaskWithConflictGuard(
+  task: Task,
+  expectedPreviousUpdatedAt?: string
+): Promise<{ status: "saved"; task: Task } | { status: "conflict"; serverTask: Task }> {
+  if (!db) return { status: "saved", task };
+  const ref = doc(db, "tasks", task.id);
+
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists() && expectedPreviousUpdatedAt) {
+      const serverTask = { ...(snap.data() as Task), id: snap.id };
+      if (
+        serverTask.updatedAt &&
+        serverTask.updatedAt > expectedPreviousUpdatedAt
+      ) {
+        return { status: "conflict" as const, serverTask };
+      }
+    }
+    tx.set(ref, stripUndefined(task), { merge: true });
+    return { status: "saved" as const, task };
+  });
 }
 
 export async function upsertUserSingleton(
