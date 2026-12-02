@@ -7,9 +7,11 @@ import {
   CalendarRange,
   Edit3,
   Loader2,
+  Lock,
   Plus,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -60,16 +62,19 @@ export default function JournalPage() {
   const [refMood, setRefMood] = useState<"grounded" | "energized" | "stretched" | "reflective" | "tired">("grounded");
   const [prompts, setPrompts] = useState<DailyReflectionPrompts>(EMPTY_PROMPTS);
   const [freeNotes, setFreeNotes] = useState("");
+  const [refAyoReadable, setRefAyoReadable] = useState(false);
 
   // Freeform entry state
   const [entryType, setEntryType] = useState<JournalType>("freeform");
   const [entryTitle, setEntryTitle] = useState("");
   const [entryContent, setEntryContent] = useState("");
+  const [entryAyoReadable, setEntryAyoReadable] = useState(false);
   const [archiveFilter, setArchiveFilter] = useState<JournalType | "all">("all");
   const [archiveSearch, setArchiveSearch] = useState("");
   const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
   const [editEntryTitle, setEditEntryTitle] = useState("");
   const [editEntryContent, setEditEntryContent] = useState("");
+  const [editEntryAyoReadable, setEditEntryAyoReadable] = useState(false);
 
   // Weekly Review state
   const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
@@ -135,9 +140,11 @@ export default function JournalPage() {
       prompts,
       tags: ["daily-reflection"],
       mood: refMood,
+      ayoReadable: refAyoReadable,
     });
     setPrompts(EMPTY_PROMPTS);
     setFreeNotes("");
+    setRefAyoReadable(false);
   };
 
   const handleSaveFreeform = (e: React.FormEvent) => {
@@ -149,9 +156,11 @@ export default function JournalPage() {
       content: entryContent.trim(),
       date: todayISO(),
       tags: [entryType],
+      ayoReadable: entryAyoReadable,
     });
     setEntryTitle("");
     setEntryContent("");
+    setEntryAyoReadable(false);
   };
 
   const handleGenerateWeeklyReview = async () => {
@@ -362,6 +371,25 @@ export default function JournalPage() {
               />
             </div>
 
+            <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={refAyoReadable}
+                onChange={(e) => setRefAyoReadable(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              />
+              <div className="text-xs">
+                <p className="font-semibold text-[var(--text-primary)]">
+                  Authorise Ayo to read this entry
+                </p>
+                <p className="text-[var(--text-secondary)] mt-0.5">
+                  Enabling this allows Ayo to read this entry when assisting with planning,
+                  research, accountability, or executive reviews. Private by default; revocable
+                  anytime.
+                </p>
+              </div>
+            </label>
+
             <div className="flex justify-end">
               <Button type="submit">
                 <Save className="h-4 w-4" />
@@ -569,6 +597,23 @@ export default function JournalPage() {
                 placeholder="Write freely..."
                 required
               />
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={entryAyoReadable}
+                  onChange={(e) => setEntryAyoReadable(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+                />
+                <div className="text-[11px]">
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    Authorise Ayo to read this entry
+                  </p>
+                  <p className="text-[var(--text-secondary)] mt-0.5">
+                    Allows Ayo to reference this note during planning, research, or executive
+                    reviews. Private to Personal OS by default.
+                  </p>
+                </div>
+              </label>
               <Button type="submit" className="w-full">
                 <Plus className="h-4 w-4" />
                 Save Entry
@@ -611,21 +656,54 @@ export default function JournalPage() {
                 <Card key={entry.id} className="p-5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Badge tone="accent">{entry.type.replace("_", " ")}</Badge>
                         <span className="text-xs text-[var(--text-muted)]">
                           {formatFriendlyDate(entry.date)}
                         </span>
                         {entry.mood && <Badge tone="neutral">{entry.mood}</Badge>}
+                        {entry.ayoReadable === true ? (
+                          <Badge tone="success">
+                            <ShieldCheck className="h-3 w-3" />
+                            Authorised for Ayo
+                          </Badge>
+                        ) : (
+                          <Badge tone="neutral">
+                            <Lock className="h-3 w-3" />
+                            Private to Personal OS
+                          </Badge>
+                        )}
                       </div>
                       <h3 className="mt-2 text-base font-semibold">{entry.title}</h3>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          const next = entry.ayoReadable !== true;
+                          updateJournalEntry(entry.id, { ayoReadable: next });
+                          showToast(
+                            next
+                              ? "Ayo access enabled for this entry"
+                              : "Ayo access revoked — entry is now private",
+                            "success"
+                          );
+                        }}
+                        title={
+                          entry.ayoReadable === true
+                            ? "Revoke Ayo read access"
+                            : "Authorise Ayo to read this entry"
+                        }
+                      >
+                        {entry.ayoReadable === true ? "Revoke Ayo" : "Share w/ Ayo"}
+                      </Button>
                       <button
                         onClick={() => {
                           setEditingEntry(entry);
                           setEditEntryTitle(entry.title);
                           setEditEntryContent(entry.content);
+                          setEditEntryAyoReadable(entry.ayoReadable === true);
                         }}
                         className="p-1 text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
                         title="Edit entry"
@@ -680,6 +758,7 @@ export default function JournalPage() {
             updateJournalEntry(editingEntry.id, {
               title: editEntryTitle.trim(),
               content: editEntryContent.trim(),
+              ayoReadable: editEntryAyoReadable,
             });
             setEditingEntry(null);
             showToast("Journal entry updated", "success");
@@ -707,6 +786,23 @@ export default function JournalPage() {
               required
             />
           </div>
+          <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={editEntryAyoReadable}
+              onChange={(e) => setEditEntryAyoReadable(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+            />
+            <div className="text-xs">
+              <p className="font-semibold text-[var(--text-primary)]">
+                Authorise Ayo to read this entry
+              </p>
+              <p className="text-[var(--text-secondary)] mt-0.5">
+                Enabling this allows Ayo to read this entry when assisting with planning,
+                research, accountability, or executive reviews.
+              </p>
+            </div>
+          </label>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setEditingEntry(null)}>
               Cancel

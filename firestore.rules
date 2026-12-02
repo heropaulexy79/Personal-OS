@@ -119,6 +119,13 @@ service cloud.firestore {
       allow update: if isResourceOwner() && isIncomingOwner();
     }
 
+    // Executive commitments
+    match /commitments/{commitmentId} {
+      allow read, delete: if isResourceOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isResourceOwner() && isIncomingOwner();
+    }
+
     // Ayo activity logs (server/Admin SDK writes only; owner read-only)
     match /agentActivityLogs/{logId} {
       allow read: if isResourceOwner();

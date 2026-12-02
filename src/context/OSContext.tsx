@@ -18,7 +18,9 @@ import {
   deleteAllUserData,
   loadUserWorkspaceFromFirestore,
   removeDocument,
+  subscribeToUserCommitments,
   subscribeToUserTasks,
+  upsertCommitmentWithConflictGuard,
   upsertDocument,
   upsertTaskWithConflictGuard,
   upsertUserSingleton,
@@ -27,6 +29,7 @@ import { todayISO, uid } from "@/lib/utils";
 import type {
   AIConversation,
   AIProposedAction,
+  Commitment,
   DailyPlan,
   FocusSession,
   Goal,
@@ -118,6 +121,12 @@ interface OSContextValue {
   saveConversation: (conv: AIConversation) => void;
   deleteConversation: (id: string) => void;
   applyProposedAction: (action: AIProposedAction) => void;
+
+  createCommitment: (
+    commitment: Omit<Commitment, "id" | "userId" | "source" | "createdAt" | "updatedAt">
+  ) => Commitment;
+  updateCommitment: (id: string, patch: Partial<Commitment>) => void;
+  deleteCommitment: (id: string) => void;
 
   updatePreferences: (patch: Partial<UserPreferences>) => void;
   updateProfile: (patch: { name?: string; role?: string }) => void;
@@ -273,6 +282,33 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         console.error("Real-time task listener error:", err);
         showToast("Live task sync interrupted — reconnecting...", "error");
+      }
+    );
+    return () => unsubscribe();
+  }, [shouldSyncFirestore, user, showToast]);
+
+  // Real-time Firestore synchronisation for commitments (reflects Ayo server-side changes live)
+  useEffect(() => {
+    if (!shouldSyncFirestore || !user) return;
+    const unsubscribe = subscribeToUserCommitments(
+      user.uid,
+      (incomingCommitments) => {
+        setData((prev) => {
+          const prevSig = (prev.commitments || [])
+            .map((c) => `${c.id}:${c.updatedAt}:${c.status}`)
+            .sort()
+            .join("|");
+          const nextSig = incomingCommitments
+            .map((c) => `${c.id}:${c.updatedAt}:${c.status}`)
+            .sort()
+            .join("|");
+          if (prevSig === nextSig) return prev;
+          return { ...prev, commitments: incomingCommitments };
+        });
+      },
+      (err) => {
+        console.error("Real-time commitment listener error:", err);
+        showToast("Live commitment sync interrupted — reconnecting...", "error");
       }
     );
     return () => unsubscribe();
@@ -1061,6 +1097,95 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
     [createTask, updateTask, createMilestone, showToast]
   );
 
+  // ---- Commitments ----
+  const createCommitment = useCallback(
+    (
+      input: Omit<Commitment, "id" | "userId" | "source" | "createdAt" | "updatedAt">
+    ): Commitment => {
+      const now = new Date().toISOString();
+      const commitment: Commitment = {
+        ...input,
+        id: uid("com"),
+        userId: activeUserId,
+        source: "web",
+        resolvedAt:
+          input.status === "kept" || input.status === "missed" || input.status === "cancelled"
+            ? input.resolvedAt || now
+            : undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setData((prev) => ({
+        ...prev,
+        commitments: [commitment, ...(prev.commitments || [])],
+      }));
+      if (shouldSyncFirestore) persistSafe(upsertDocument("commitments", commitment));
+      showToast("Commitment recorded", "success");
+      return commitment;
+    },
+    [activeUserId, shouldSyncFirestore, persistSafe, showToast]
+  );
+
+  const updateCommitment = useCallback(
+    (id: string, patch: Partial<Commitment>) => {
+      setData((prev) => {
+        const commitments = (prev.commitments || []).map((c) => {
+          if (c.id !== id) return c;
+          const prevUpdatedAt = c.updatedAt;
+          const nowIso = new Date().toISOString();
+          const nextStatus = patch.status ?? c.status;
+          const isResolved =
+            nextStatus === "kept" || nextStatus === "missed" || nextStatus === "cancelled";
+          const updated: Commitment = {
+            ...c,
+            ...patch,
+            id: c.id,
+            userId: c.userId,
+            resolvedAt: isResolved
+              ? patch.resolvedAt || c.resolvedAt || nowIso
+              : patch.status !== undefined
+              ? undefined
+              : c.resolvedAt,
+            updatedAt: nowIso,
+          };
+          if (shouldSyncFirestore) {
+            void upsertCommitmentWithConflictGuard(updated, prevUpdatedAt)
+              .then((res) => {
+                if (res.status === "conflict") {
+                  setData((curr) => ({
+                    ...curr,
+                    commitments: (curr.commitments || []).map((x) =>
+                      x.id === id ? res.serverCommitment : x
+                    ),
+                  }));
+                  showToast("Commitment was updated remotely — synced latest version");
+                }
+              })
+              .catch((err) => {
+                console.error("Firestore commitment update failed:", err);
+                showToast("Cloud sync error — check Firestore rules or connection", "error");
+              });
+          }
+          return updated;
+        });
+        return { ...prev, commitments };
+      });
+    },
+    [shouldSyncFirestore, showToast]
+  );
+
+  const deleteCommitment = useCallback(
+    (id: string) => {
+      setData((prev) => ({
+        ...prev,
+        commitments: (prev.commitments || []).filter((c) => c.id !== id),
+      }));
+      if (shouldSyncFirestore) persistSafe(removeDocument("commitments", id));
+      showToast("Commitment deleted");
+    },
+    [shouldSyncFirestore, persistSafe, showToast]
+  );
+
   // ---- Preferences & Profile ----
   const updatePreferences = useCallback(
     (patch: Partial<UserPreferences>) => {
@@ -1176,6 +1301,9 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       saveConversation,
       deleteConversation,
       applyProposedAction,
+      createCommitment,
+      updateCommitment,
+      deleteCommitment,
       updatePreferences,
       updateProfile,
       exportAllData,
@@ -1234,6 +1362,9 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
       saveConversation,
       deleteConversation,
       applyProposedAction,
+      createCommitment,
+      updateCommitment,
+      deleteCommitment,
       updatePreferences,
       updateProfile,
       exportAllData,

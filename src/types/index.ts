@@ -5,6 +5,25 @@ export type Recurrence = "none" | "daily" | "weekdays" | "weekly" | "monthly";
 export type HabitFrequency = "daily" | "weekdays" | "3x_week" | "5x_week" | "weekly";
 export type HabitStatus = "active" | "paused" | "archived";
 export type JournalType = "daily_reflection" | "weekly_review" | "freeform" | "lesson" | "idea";
+export type CommitmentStatus = "open" | "kept" | "renegotiated" | "missed" | "cancelled";
+export type CommitmentChannel = "telegram" | "whatsapp" | "meeting" | "email" | "web";
+
+export interface Commitment {
+  id: string;
+  userId: string;
+  title: string;
+  description?: string;
+  promisedTo: string;
+  channel?: CommitmentChannel;
+  dueDate?: string; // YYYY-MM-DD
+  status: CommitmentStatus;
+  linkedTaskId?: string;
+  linkedGoalId?: string;
+  source: "web" | "ayo";
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string;
+}
 
 export interface UserProfile {
   id: string;
@@ -185,6 +204,8 @@ export interface JournalEntry {
   prompts?: DailyReflectionPrompts;
   tags: string[];
   mood?: "grounded" | "energized" | "stretched" | "reflective" | "tired";
+  /** Explicit opt-in permission allowing Ayo to read this entry. Defaults to false (private). */
+  ayoReadable?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -274,6 +295,7 @@ export interface WorkspaceData {
   journalEntries: JournalEntry[];
   weeklyReviews: WeeklyReview[];
   aiConversations: AIConversation[];
+  commitments: Commitment[];
   preferences: UserPreferences;
 }
 
