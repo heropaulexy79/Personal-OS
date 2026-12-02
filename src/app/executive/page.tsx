@@ -2,14 +2,13 @@
 
 import React, { useMemo } from "react";
 import Link from "next/link";
-import { addDays, format, subDays } from "date-fns";
+import { addDays, format, parseISO, subDays } from "date-fns";
 import {
   Activity,
   AlertTriangle,
   ArrowRight,
   Calendar,
   CheckCircle2,
-  Clock,
   Flame,
   Handshake,
   Lightbulb,
@@ -18,12 +17,12 @@ import {
   Timer,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { getTodayInTimezone } from "@/lib/recurrence";
 import {
   calculateDailyExecutionScore,
   formatFriendlyDate,
   formatMinutes,
   timeToMinutes,
-  todayISO,
 } from "@/lib/utils";
 import {
   Badge,
@@ -38,9 +37,11 @@ import {
 
 export default function ExecutiveCommandCentrePage() {
   const { data } = useOS();
-  const today = todayISO();
-  const todayFormatted = format(new Date(), "EEEE, MMMM d, yyyy");
-  const dueSoonCutoff = format(addDays(new Date(), 3), "yyyy-MM-dd");
+  const timezone = data.preferences.timezone || "UTC";
+  const today = getTodayInTimezone(timezone);
+  const todayDateObj = parseISO(today);
+  const todayFormatted = format(todayDateObj, "EEEE, MMMM d, yyyy");
+  const dueSoonCutoff = format(addDays(todayDateObj, 3), "yyyy-MM-dd");
 
   const todayPlan = data.dailyPlans.find((p) => p.date === today);
   const storedBriefing = todayPlan?.briefing;
@@ -130,6 +131,7 @@ export default function ExecutiveCommandCentrePage() {
     () =>
       calculateDailyExecutionScore({
         date: today,
+        timezone,
         tasks: data.tasks,
         habits: data.habits,
         habitEntries: data.habitEntries,
@@ -138,12 +140,13 @@ export default function ExecutiveCommandCentrePage() {
         focusTargetMinutes: data.preferences.dailyFocusTargetMinutes,
         weights: data.preferences.scoreWeights,
       }),
-    [data, today]
+    [data, today, timezone]
   );
 
   const weeklyMetrics = useMemo(() => {
+    const base = parseISO(today);
     const last7 = Array.from({ length: 7 }, (_, i) =>
-      format(subDays(new Date(), i), "yyyy-MM-dd")
+      format(subDays(base, i), "yyyy-MM-dd")
     );
     const last7Set = new Set(last7);
     const avgScore = Math.round(
@@ -152,6 +155,7 @@ export default function ExecutiveCommandCentrePage() {
           sum +
           calculateDailyExecutionScore({
             date: d,
+            timezone,
             tasks: data.tasks,
             habits: data.habits,
             habitEntries: data.habitEntries,
@@ -167,12 +171,17 @@ export default function ExecutiveCommandCentrePage() {
       .filter((s) => last7Set.has(s.date))
       .reduce((sum, s) => sum + s.actualMinutes, 0);
     const activeHabits = data.habits.filter((h) => h.status === "active");
+    const activeHabitIds = new Set(activeHabits.map((h) => h.id));
     const habitHits = data.habitEntries.filter(
-      (e) => e.completed && last7Set.has(e.date)
+      (e) => e.completed && activeHabitIds.has(e.habitId) && last7Set.has(e.date)
     ).length;
+    const expectedWeeklyHits = activeHabits.reduce(
+      (sum, h) => sum + Math.max(1, h.targetPerWeek || 7),
+      0
+    );
     const habitPct =
-      activeHabits.length > 0
-        ? Math.min(100, Math.round((habitHits / (activeHabits.length * 7)) * 100))
+      activeHabits.length > 0 && expectedWeeklyHits > 0
+        ? Math.min(100, Math.round((habitHits / expectedWeeklyHits) * 100))
         : null;
     const completedTasks = data.tasks.filter((t) => t.status === "done").length;
     const completionRate =
@@ -183,7 +192,7 @@ export default function ExecutiveCommandCentrePage() {
       habitPct,
       completionRate,
     };
-  }, [data]);
+  }, [data, today, timezone]);
 
   // Ayo Activity Overview
   const logs = useMemo(() => data.agentActivityLogs || [], [data.agentActivityLogs]);

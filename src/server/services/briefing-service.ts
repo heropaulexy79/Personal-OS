@@ -43,7 +43,10 @@ export interface BriefingWorkspaceSnapshot {
 export interface BriefingRepository {
   loadSnapshotForDate(userId: string, dateHint?: string): Promise<BriefingWorkspaceSnapshot>;
   getDailyPlan(userId: string, date: string): Promise<DailyPlan | null>;
-  saveDailyPlanBriefing(plan: DailyPlan): Promise<void>;
+  saveBriefingAtomically(
+    plan: DailyPlan,
+    idempotencyKey?: string
+  ): Promise<{ briefing: DailyBriefing; idempotentReplay: boolean }>;
 }
 
 function stripUndefined<T>(obj: T): T {
@@ -135,12 +138,26 @@ export class FirestoreBriefingRepository implements BriefingRepository {
     };
   }
 
-  async saveDailyPlanBriefing(plan: DailyPlan): Promise<void> {
+  async saveBriefingAtomically(
+    plan: DailyPlan,
+    idempotencyKey?: string
+  ): Promise<{ briefing: DailyBriefing; idempotentReplay: boolean }> {
     const db = getAdminDb();
-    await db
-      .collection("dailyPlans")
-      .doc(plan.id)
-      .set(stripUndefined(plan), { merge: true });
+    const ref = db.collection("dailyPlans").doc(plan.id);
+    return db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.exists && idempotencyKey) {
+        const existing = snap.data() as DailyPlan;
+        if (
+          existing.userId === plan.userId &&
+          existing.briefing?.idempotencyKey === idempotencyKey
+        ) {
+          return { briefing: existing.briefing, idempotentReplay: true };
+        }
+      }
+      tx.set(ref, stripUndefined(plan), { merge: true });
+      return { briefing: plan.briefing!, idempotentReplay: false };
+    });
   }
 }
 
@@ -348,6 +365,7 @@ export async function generateAndStoreDailyBriefing(
 
   const score = calculateDailyExecutionScore({
     date: targetDate,
+    timezone,
     tasks,
     habits,
     habitEntries,
@@ -405,13 +423,13 @@ export async function generateAndStoreDailyBriefing(
     updatedAt: nowIso,
   };
 
-  await repo.saveDailyPlanBriefing(updatedPlan);
+  const saved = await repo.saveBriefingAtomically(updatedPlan, options.idempotencyKey);
 
   return {
-    briefing,
+    briefing: saved.briefing,
     planId,
-    idempotentReplay: false,
-    authorizedNotesUsed: authorizedNotes.length,
+    idempotentReplay: saved.idempotentReplay,
+    authorizedNotesUsed: saved.idempotentReplay ? 0 : authorizedNotes.length,
   };
 }
 

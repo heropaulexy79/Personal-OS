@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { calculateDailyExecutionScore } from "@/lib/utils";
 import {
   generateAndStoreDailyBriefing,
   getDailyBriefingForUser,
@@ -65,8 +66,18 @@ class InMemoryBriefingRepo implements BriefingRepository {
     };
   }
 
-  async saveDailyPlanBriefing(plan: DailyPlan): Promise<void> {
+  async saveBriefingAtomically(plan: DailyPlan, idempotencyKey?: string) {
+    const existing = this.plans.get(plan.id);
+    if (
+      existing &&
+      idempotencyKey &&
+      existing.userId === plan.userId &&
+      existing.briefing?.idempotencyKey === idempotencyKey
+    ) {
+      return { briefing: existing.briefing, idempotentReplay: true };
+    }
     this.plans.set(plan.id, { ...plan });
+    return { briefing: plan.briefing!, idempotentReplay: false };
   }
 }
 
@@ -80,8 +91,21 @@ class InMemoryWeeklyRepo implements WeeklyReviewRepository {
   async listUserReviews(userId: string): Promise<WeeklyReview[]> {
     return Array.from(this.reviews.values()).filter((r) => r.userId === userId);
   }
-  async saveReview(review: WeeklyReview): Promise<void> {
+  async saveReviewAtomically(review: WeeklyReview, forceOverwrite: boolean) {
+    const existing = this.reviews.get(review.id);
+    if (existing) {
+      if (existing.userId === review.userId && existing.manuallyEdited && !forceOverwrite) {
+        throw new WeeklyReviewServiceError(
+          409,
+          "review_manually_edited",
+          "Weekly review was manually edited"
+        );
+      }
+      this.reviews.set(review.id, { ...review, createdAt: existing.createdAt });
+      return { review: { ...review, createdAt: existing.createdAt }, created: false };
+    }
     this.reviews.set(review.id, { ...review });
+    return { review, created: true };
   }
   async listAuthorizedNotesInPeriod(
     userId: string,
@@ -190,11 +214,39 @@ class InMemoryWorkflowRepo implements WorkflowRepository {
   async getUserTimezone(): Promise<string> {
     return this.timezone;
   }
-  async getWorkflow(id: string): Promise<ScheduledWorkflow | null> {
-    return this.workflows.get(id) || null;
-  }
-  async saveWorkflow(wf: ScheduledWorkflow): Promise<void> {
-    this.workflows.set(wf.id, { ...wf });
+  async recordRunAtomically(params: {
+    id: string;
+    userId: string;
+    workflowKey: ScheduledWorkflow["workflowKey"];
+    label: string;
+    timezone: string;
+    runId: string;
+    status: "success" | "failed" | "skipped";
+    summary: string;
+    deliveryChannel?: "telegram" | "whatsapp" | "web";
+    nowIso: string;
+  }) {
+    const existing = this.workflows.get(params.id);
+    if (existing && existing.userId === params.userId && existing.lastRunId === params.runId) {
+      return { workflow: existing, idempotentReplay: true };
+    }
+    const updated: ScheduledWorkflow = {
+      id: params.id,
+      userId: params.userId,
+      workflowKey: params.workflowKey,
+      label: params.label,
+      enabled: existing?.enabled ?? false,
+      timezone: params.timezone,
+      deliveryChannel: params.deliveryChannel || existing?.deliveryChannel,
+      lastRunId: params.runId,
+      lastRunAt: params.nowIso,
+      lastRunStatus: params.status,
+      lastRunSummary: params.summary,
+      runCount: (existing?.runCount ?? 0) + 1,
+      updatedAt: params.nowIso,
+    };
+    this.workflows.set(params.id, updated);
+    return { workflow: updated, idempotentReplay: false };
   }
 }
 
@@ -381,7 +433,11 @@ test("Weekly Review: aggregates 7-day data and protects manually edited reviews 
   assert.equal(r1.review.commitmentsKeptCount, 1);
 
   // Mark review as manually edited by user
-  await weeklyRepo.saveReview({ ...r1.review, manuallyEdited: true, summary: "User edited" });
+  weeklyRepo.reviews.set(r1.review.id, {
+    ...r1.review,
+    manuallyEdited: true,
+    summary: "User edited",
+  });
 
   // Attempt overwrite without forceOverwrite -> 409 Conflict
   await assert.rejects(
@@ -544,6 +600,57 @@ test("Workflow Runs: allowlisted keys succeed with idempotency, unknown keys rej
   );
   assert.equal(r2.idempotentReplay, true);
   assert.equal(r2.workflow.runCount, 1);
+
+  // Concurrent Promise.all race with same new runId -> only 1 non-replay increment
+  const [c1, c2] = await Promise.all([
+    recordWorkflowRunForUser(
+      OWNER,
+      "daily_briefing",
+      { runId: "run_concurrent_002", status: "success", summary: "Concurrent 1" },
+      { repo }
+    ),
+    recordWorkflowRunForUser(
+      OWNER,
+      "daily_briefing",
+      { runId: "run_concurrent_002", status: "success", summary: "Concurrent 2" },
+      { repo }
+    ),
+  ]);
+  assert.equal([c1.idempotentReplay, c2.idempotentReplay].filter(Boolean).length, 1);
+  assert.equal(repo.workflows.get(`wf_${OWNER}_daily_briefing`)?.runCount, 2);
+});
+
+test("Execution Score: converts UTC completedAt into user timezone across UTC midnight boundary", () => {
+  // Task completed at 2026-12-03T02:00:00Z = 2026-12-02 18:00 in America/Los_Angeles
+  const scoreLA = calculateDailyExecutionScore({
+    date: "2026-12-02",
+    timezone: "America/Los_Angeles",
+    tasks: [
+      {
+        id: "t_late",
+        userId: OWNER,
+        title: "Late evening completion",
+        status: "done",
+        priority: "high",
+        estimatedMinutes: 30,
+        actualMinutes: 30,
+        category: "Business",
+        recurrence: "none",
+        subtasks: [],
+        completedAt: "2026-12-03T02:00:00.000Z",
+        createdAt: "2026-12-02T10:00:00.000Z",
+        updatedAt: "2026-12-03T02:00:00.000Z",
+      },
+    ],
+    habits: [],
+    habitEntries: [],
+    focusSessions: [],
+    goals: [],
+    focusTargetMinutes: 120,
+    weights: { priorities: 50, habits: 0, focus: 0, goals: 50 },
+  });
+  assert.equal(scoreLA.details.completedToday, 1);
+  assert.equal(scoreLA.total, 100);
 });
 
 /* ============================================================================

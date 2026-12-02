@@ -27,7 +27,10 @@ export class WeeklyReviewServiceError extends Error {
 export interface WeeklyReviewRepository {
   getReviewById(id: string): Promise<WeeklyReview | null>;
   listUserReviews(userId: string): Promise<WeeklyReview[]>;
-  saveReview(review: WeeklyReview): Promise<void>;
+  saveReviewAtomically(
+    review: WeeklyReview,
+    forceOverwrite: boolean
+  ): Promise<{ review: WeeklyReview; created: boolean }>;
   listAuthorizedNotesInPeriod(
     userId: string,
     startDate: string,
@@ -62,12 +65,34 @@ export class FirestoreWeeklyReviewRepository implements WeeklyReviewRepository {
     return snap.docs.map((d) => ({ ...(d.data() as WeeklyReview), id: d.id }));
   }
 
-  async saveReview(review: WeeklyReview): Promise<void> {
+  async saveReviewAtomically(
+    review: WeeklyReview,
+    forceOverwrite: boolean
+  ): Promise<{ review: WeeklyReview; created: boolean }> {
     const db = getAdminDb();
-    await db
-      .collection("weeklyReviews")
-      .doc(review.id)
-      .set(stripUndefined(review), { merge: true });
+    const ref = db.collection("weeklyReviews").doc(review.id);
+    return db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const exists = snap.exists;
+      if (exists) {
+        const existing = snap.data() as WeeklyReview;
+        if (existing.userId === review.userId && existing.manuallyEdited && !forceOverwrite) {
+          throw new WeeklyReviewServiceError(
+            409,
+            "review_manually_edited",
+            `Weekly review for ${review.weekStart}..${review.weekEnd} has been manually edited. Pass forceOverwrite: true after explicit user confirmation.`
+          );
+        }
+        const merged: WeeklyReview = {
+          ...review,
+          createdAt: existing.createdAt || review.createdAt,
+        };
+        tx.set(ref, stripUndefined(merged), { merge: true });
+        return { review: merged, created: false };
+      }
+      tx.set(ref, stripUndefined(review), { merge: true });
+      return { review, created: true };
+    });
   }
 
   async listAuthorizedNotesInPeriod(
@@ -246,11 +271,11 @@ export async function generateAndStoreWeeklyReview(
     updatedAt: nowIso,
   };
 
-  await repo.saveReview(review);
+  const saved = await repo.saveReviewAtomically(review, Boolean(input.forceOverwrite));
 
   return {
-    review,
-    created: !existing,
+    review: saved.review,
+    created: saved.created,
     authorizedNotesUsed: safeNotes.length,
   };
 }

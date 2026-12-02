@@ -30,8 +30,18 @@ export class WorkflowServiceError extends Error {
 
 export interface WorkflowRepository {
   getUserTimezone(userId: string): Promise<string>;
-  getWorkflow(id: string): Promise<ScheduledWorkflow | null>;
-  saveWorkflow(wf: ScheduledWorkflow): Promise<void>;
+  recordRunAtomically(params: {
+    id: string;
+    userId: string;
+    workflowKey: WorkflowKey;
+    label: string;
+    timezone: string;
+    runId: string;
+    status: "success" | "failed" | "skipped";
+    summary: string;
+    deliveryChannel?: "telegram" | "whatsapp" | "web";
+    nowIso: string;
+  }): Promise<{ workflow: ScheduledWorkflow; idempotentReplay: boolean }>;
 }
 
 function stripUndefined<T>(obj: T): T {
@@ -52,19 +62,44 @@ export class FirestoreWorkflowRepository implements WorkflowRepository {
     return tz && tz.trim() ? tz.trim() : "UTC";
   }
 
-  async getWorkflow(id: string): Promise<ScheduledWorkflow | null> {
+  async recordRunAtomically(params: {
+    id: string;
+    userId: string;
+    workflowKey: WorkflowKey;
+    label: string;
+    timezone: string;
+    runId: string;
+    status: "success" | "failed" | "skipped";
+    summary: string;
+    deliveryChannel?: "telegram" | "whatsapp" | "web";
+    nowIso: string;
+  }): Promise<{ workflow: ScheduledWorkflow; idempotentReplay: boolean }> {
     const db = getAdminDb();
-    const snap = await db.collection("scheduledWorkflows").doc(id).get();
-    if (!snap.exists) return null;
-    return { ...(snap.data() as ScheduledWorkflow), id: snap.id };
-  }
-
-  async saveWorkflow(wf: ScheduledWorkflow): Promise<void> {
-    const db = getAdminDb();
-    await db
-      .collection("scheduledWorkflows")
-      .doc(wf.id)
-      .set(stripUndefined(wf), { merge: true });
+    const ref = db.collection("scheduledWorkflows").doc(params.id);
+    return db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const existing = snap.exists ? ({ ...(snap.data() as ScheduledWorkflow), id: snap.id }) : null;
+      if (existing && existing.userId === params.userId && existing.lastRunId === params.runId) {
+        return { workflow: existing, idempotentReplay: true };
+      }
+      const updated: ScheduledWorkflow = {
+        id: params.id,
+        userId: params.userId,
+        workflowKey: params.workflowKey,
+        label: params.label,
+        enabled: existing?.enabled ?? false,
+        timezone: params.timezone,
+        deliveryChannel: params.deliveryChannel || existing?.deliveryChannel,
+        lastRunId: params.runId,
+        lastRunAt: params.nowIso,
+        lastRunStatus: params.status,
+        lastRunSummary: params.summary,
+        runCount: (existing?.runCount ?? 0) + 1,
+        updatedAt: params.nowIso,
+      };
+      tx.set(ref, stripUndefined(updated), { merge: true });
+      return { workflow: updated, idempotentReplay: false };
+    });
   }
 }
 
@@ -91,33 +126,20 @@ export async function recordWorkflowRunForUser(
 
   const repo = options?.repo || new FirestoreWorkflowRepository();
   const id = `wf_${userId}_${rawKey}`;
-  const [timezone, existing] = await Promise.all([
-    repo.getUserTimezone(userId),
-    repo.getWorkflow(id),
-  ]);
-
-  if (existing && existing.userId === userId && existing.lastRunId === input.runId.trim()) {
-    return { workflow: existing, idempotentReplay: true };
-  }
-
+  const timezone = await repo.getUserTimezone(userId);
   const nowIso = (options?.now || new Date()).toISOString();
-  const updated: ScheduledWorkflow = {
+
+  return repo.recordRunAtomically({
     id,
     userId,
     workflowKey: rawKey,
     label: ALLOWED_WORKFLOW_KEYS[rawKey],
-    enabled: existing?.enabled ?? false,
     timezone,
-    deliveryChannel: input.deliveryChannel || existing?.deliveryChannel,
-    lastRunId: input.runId.trim(),
-    lastRunAt: nowIso,
-    lastRunStatus: input.status,
-    lastRunSummary: input.summary.trim().slice(0, 400),
-    runCount: (existing?.runCount ?? 0) + 1,
-    updatedAt: nowIso,
-  };
-
-  await repo.saveWorkflow(updated);
-  return { workflow: updated, idempotentReplay: false };
+    runId: input.runId.trim(),
+    status: input.status,
+    summary: input.summary.trim().slice(0, 400),
+    deliveryChannel: input.deliveryChannel,
+    nowIso,
+  });
 }
 

@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { format, subDays, parseISO } from "date-fns";
+import { getTodayInTimezone } from "@/lib/recurrence";
 import type {
   ExecutionScoreWeights,
   FocusSession,
@@ -82,6 +83,7 @@ export interface ExecutionScoreBreakdown {
 
 export function calculateDailyExecutionScore(params: {
   date: string;
+  timezone?: string;
   tasks: Task[];
   habits: Habit[];
   habitEntries: HabitEntry[];
@@ -92,6 +94,7 @@ export function calculateDailyExecutionScore(params: {
 }): ExecutionScoreBreakdown {
   const {
     date,
+    timezone,
     tasks,
     habits,
     habitEntries,
@@ -100,8 +103,16 @@ export function calculateDailyExecutionScore(params: {
     weights,
   } = params;
 
+  const isCompletedOnDate = (completedAt?: string) => {
+    if (!completedAt) return false;
+    if (timezone) {
+      return getTodayInTimezone(timezone, new Date(completedAt)) === date;
+    }
+    return completedAt.startsWith(date);
+  };
+
   const todayTasks = tasks.filter(
-    (t) => t.scheduledDate === date || t.dueDate === date || t.completedAt?.startsWith(date)
+    (t) => t.scheduledDate === date || t.dueDate === date || isCompletedOnDate(t.completedAt)
   );
   const completedToday = todayTasks.filter((t) => t.status === "done").length;
   const scheduledToday = Math.max(todayTasks.length, 1);

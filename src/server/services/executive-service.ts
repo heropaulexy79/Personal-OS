@@ -194,6 +194,7 @@ export async function getExecutiveSummaryForUser(
 
   const todayExecutionScore = calculateDailyExecutionScore({
     date: today,
+    timezone,
     tasks,
     habits,
     habitEntries,
