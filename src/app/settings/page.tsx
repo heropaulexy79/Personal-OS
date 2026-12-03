@@ -28,6 +28,12 @@ import {
   Select,
 } from "@/components/ui/primitives";
 import type { UserPreferences } from "@/types";
+import {
+  COMMON_TIMEZONES,
+  isValidIanaTimezone,
+  resolveTimezone,
+} from "@/lib/recurrence";
+import { todayISO } from "@/lib/utils";
 
 interface AIStatusInfo {
   provider: string;
@@ -74,8 +80,13 @@ export default function SettingsPage() {
 
   const handleSaveAll = (e: React.FormEvent) => {
     e.preventDefault();
+    const tz = prefs.timezone.trim();
+    if (!isValidIanaTimezone(tz)) {
+      showToast("Please select a valid IANA timezone (e.g. Africa/Lagos)", "error");
+      return;
+    }
     updateProfile({ name: name.trim() || "Explorer", role: role.trim() });
-    updatePreferences(prefs);
+    updatePreferences({ ...prefs, timezone: tz });
     showToast("Settings saved", "success");
   };
 
@@ -85,7 +96,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `personal-os-export-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `personal-os-export-${todayISO(prefs.timezone)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast("Workspace exported as JSON", "success");
@@ -259,12 +270,26 @@ export default function SettingsPage() {
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Timezone
+                Timezone (Canonical IANA)
               </label>
-              <Input
-                value={prefs.timezone}
+              <Select
+                value={resolveTimezone(prefs.timezone)}
                 onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
-              />
+              >
+                {!COMMON_TIMEZONES.some((t) => t.value === resolveTimezone(prefs.timezone)) && (
+                  <option value={resolveTimezone(prefs.timezone)}>
+                    {resolveTimezone(prefs.timezone)}
+                  </option>
+                )}
+                {COMMON_TIMEZONES.map((tz) => (
+                  <option key={tz.value} value={tz.value}>
+                    {tz.label}
+                  </option>
+                ))}
+              </Select>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Used across PERSONAL OS and Ayo for daily plans, overdue tasks, briefings, and weekly reviews.
+              </p>
             </div>
           </CardContent>
         </Card>

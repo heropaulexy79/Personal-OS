@@ -43,7 +43,8 @@ export default function FocusPage() {
     deleteFocusSession,
   } = useOS();
 
-  const today = todayISO();
+  const tz = data.preferences.timezone;
+  const today = todayISO(tz);
   const [selectedTaskId, setSelectedTaskId] = useState<string>(
     activeFocusTaskId || data.tasks.find((t) => t.status !== "done")?.id || ""
   );
@@ -91,7 +92,7 @@ export default function FocusPage() {
               completed: true,
               startedAt: startedAtRef.current || new Date().toISOString(),
               endedAt: new Date().toISOString(),
-              date: todayISO(),
+              date: todayISO(tz),
             });
             setPhase("break");
             return breakMinutes * 60;
@@ -129,7 +130,7 @@ export default function FocusPage() {
         completed: loggedMins >= focusMinutes,
         startedAt: startedAtRef.current || new Date().toISOString(),
         endedAt: new Date().toISOString(),
-        date: todayISO(),
+        date: todayISO(tz),
       });
     }
     elapsedSecondsRef.current = 0;

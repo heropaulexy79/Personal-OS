@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { getAdminDb } from "@/server/firebase-admin";
-import { buildNextRecurringTask, getTodayInTimezone } from "@/lib/recurrence";
+import {
+  buildNextRecurringTask,
+  getTodayInTimezone,
+  resolveTimezone,
+} from "@/lib/recurrence";
 import type { Priority, Recurrence, Subtask, Task, TaskStatus } from "@/types";
 
 if (typeof window !== "undefined") {
@@ -80,7 +84,7 @@ export class FirestoreTaskRepository implements TaskRepository {
     const db = getAdminDb();
     const snap = await db.collection("userPreferences").doc(userId).get();
     const tz = snap.exists ? (snap.data()?.timezone as string | undefined) : undefined;
-    return tz && tz.trim() ? tz.trim() : "UTC";
+    return resolveTimezone(tz);
   }
 
   async listUserTasks(userId: string): Promise<Task[]> {

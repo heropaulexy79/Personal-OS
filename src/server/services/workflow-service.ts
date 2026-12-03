@@ -1,4 +1,5 @@
 import { getAdminDb } from "@/server/firebase-admin";
+import { resolveTimezone } from "@/lib/recurrence";
 import type { ScheduledWorkflow, WorkflowKey } from "@/types";
 
 if (typeof window !== "undefined") {
@@ -59,7 +60,7 @@ export class FirestoreWorkflowRepository implements WorkflowRepository {
     const db = getAdminDb();
     const snap = await db.collection("userPreferences").doc(userId).get();
     const tz = snap.exists ? (snap.data()?.timezone as string | undefined) : undefined;
-    return tz && tz.trim() ? tz.trim() : "UTC";
+    return resolveTimezone(tz);
   }
 
   async recordRunAtomically(params: {

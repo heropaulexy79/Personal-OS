@@ -672,7 +672,7 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
           if (nextDone && t.recurrence && t.recurrence !== "none") {
             const candidate = buildNextRecurringTask(updated, {
               nowIso,
-              fallbackTodayISO: todayISO(),
+              fallbackTodayISO: todayISO(prev.preferences.timezone),
               deterministicId: true,
             });
             if (candidate && !prev.tasks.some((x) => x.id === candidate.id)) {
@@ -1089,14 +1089,15 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
   const applyProposedAction = useCallback(
     (action: AIProposedAction) => {
       const p = action.payload;
+      const tzToday = todayISO(data.preferences.timezone);
       if (action.type === "create_task") {
         createTask({
           title: String(p.title || action.label),
           description: p.description ? String(p.description) : undefined,
           status: "todo",
           priority: (p.priority as Task["priority"]) || "medium",
-          dueDate: p.dueDate ? String(p.dueDate) : todayISO(),
-          scheduledDate: p.scheduledDate ? String(p.scheduledDate) : todayISO(),
+          dueDate: p.dueDate ? String(p.dueDate) : tzToday,
+          scheduledDate: p.scheduledDate ? String(p.scheduledDate) : tzToday,
           estimatedMinutes: Number(p.estimatedMinutes) || 30,
           actualMinutes: 0,
           category: String(p.category || "Personal Development"),
@@ -1107,7 +1108,7 @@ export function OSProvider({ children }: { children: React.ReactNode }) {
         showToast("Task created from AI recommendation", "success");
       } else if (action.type === "reschedule_task" || action.type === "defer_task") {
         const taskId = String(p.taskId || "");
-        const newDate = String(p.newDate || todayISO());
+        const newDate = String(p.newDate || tzToday);
         if (taskId) {
           updateTask(taskId, {
             scheduledDate: newDate,

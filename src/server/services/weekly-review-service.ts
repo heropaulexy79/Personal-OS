@@ -1,6 +1,6 @@
 import { format, parseISO, subDays } from "date-fns";
 import { getAdminDb } from "@/server/firebase-admin";
-import { getTodayInTimezone } from "@/lib/recurrence";
+import { getTodayInTimezone, resolveTimezone } from "@/lib/recurrence";
 import {
   getExecutiveSummaryForUser,
   type ExecutiveRepository,
@@ -25,6 +25,7 @@ export class WeeklyReviewServiceError extends Error {
 }
 
 export interface WeeklyReviewRepository {
+  getUserTimezone?(userId: string): Promise<string>;
   getReviewById(id: string): Promise<WeeklyReview | null>;
   listUserReviews(userId: string): Promise<WeeklyReview[]>;
   saveReviewAtomically(
@@ -49,6 +50,13 @@ function stripUndefined<T>(obj: T): T {
 }
 
 export class FirestoreWeeklyReviewRepository implements WeeklyReviewRepository {
+  async getUserTimezone(userId: string): Promise<string> {
+    const db = getAdminDb();
+    const snap = await db.collection("userPreferences").doc(userId).get();
+    const tz = snap.exists ? (snap.data()?.timezone as string | undefined) : undefined;
+    return resolveTimezone(tz);
+  }
+
   async getReviewById(id: string): Promise<WeeklyReview | null> {
     const db = getAdminDb();
     const snap = await db.collection("weeklyReviews").doc(id).get();
@@ -124,16 +132,20 @@ export async function getWeeklyReviewsForUser(
   userId: string,
   params?: { weekEnd?: string; limit?: number },
   options?: { repo?: WeeklyReviewRepository }
-): Promise<{ reviews: WeeklyReview[] }> {
+): Promise<{ reviews: WeeklyReview[]; timezone: string }> {
   const repo = options?.repo || new FirestoreWeeklyReviewRepository();
-  const all = (await repo.listUserReviews(userId)).filter((r) => r.userId === userId);
+  const [timezone, allRaw] = await Promise.all([
+    repo.getUserTimezone ? repo.getUserTimezone(userId) : Promise.resolve(resolveTimezone()),
+    repo.listUserReviews(userId),
+  ]);
+  const all = allRaw.filter((r) => r.userId === userId);
   let filtered = all;
   if (params?.weekEnd) {
     filtered = filtered.filter((r) => r.weekEnd === params.weekEnd);
   }
   filtered.sort((a, b) => b.weekEnd.localeCompare(a.weekEnd));
   const limit = Math.min(Math.max(params?.limit ?? 12, 1), 52);
-  return { reviews: filtered.slice(0, limit) };
+  return { reviews: filtered.slice(0, limit), timezone };
 }
 
 export interface GenerateWeeklyReviewInput {
@@ -155,7 +167,12 @@ export async function generateAndStoreWeeklyReview(
     executiveRepo?: ExecutiveRepository;
     now?: Date;
   }
-): Promise<{ review: WeeklyReview; created: boolean; authorizedNotesUsed: number }> {
+): Promise<{
+  review: WeeklyReview;
+  created: boolean;
+  authorizedNotesUsed: number;
+  timezone: string;
+}> {
   const repo = options?.repo || new FirestoreWeeklyReviewRepository();
   const executiveRepo = options?.executiveRepo || new FirestoreExecutiveRepository();
   const now = options?.now || new Date();
@@ -277,6 +294,7 @@ export async function generateAndStoreWeeklyReview(
     review: saved.review,
     created: saved.created,
     authorizedNotesUsed: safeNotes.length,
+    timezone,
   };
 }
 

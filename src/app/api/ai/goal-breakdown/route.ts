@@ -3,6 +3,7 @@ import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
 import { authenticateAIRequest } from "@/server/auth/verify-user";
 import { addDays, format, parseISO } from "date-fns";
+import { DEFAULT_TIMEZONE, getTodayInTimezone } from "@/lib/recurrence";
 
 const GoalBreakdownSchema = z.object({
   goal: z.object({
@@ -14,6 +15,7 @@ const GoalBreakdownSchema = z.object({
     priority: z.string(),
   }),
   visionStatement: z.string().optional(),
+  today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   model: z.string().optional(),
 });
 
@@ -28,8 +30,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid goal payload" }, { status: 400 });
     }
 
-    const { goal, visionStatement, model } = parsed.data;
-    const now = new Date();
+    const { goal, visionStatement, today: todayInput, model } = parsed.data;
+    const todayStr = todayInput || getTodayInTimezone(DEFAULT_TIMEZONE);
+    const now = parseISO(todayStr);
     let target = addDays(now, 30);
     try {
       target = parseISO(goal.targetDate);
@@ -123,7 +126,7 @@ Return strict JSON:
           {
             role: "user",
             content: JSON.stringify({
-              today: format(now, "yyyy-MM-dd"),
+              today: todayStr,
               goal,
               visionStatement: visionStatement || "",
             }),

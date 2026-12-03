@@ -1,4 +1,5 @@
 import { format, addDays, subDays } from "date-fns";
+import { DEFAULT_TIMEZONE } from "@/lib/recurrence";
 import type { HabitEntry, LifeArea, WorkspaceData } from "@/types";
 
 export const DEFAULT_LIFE_AREAS: LifeArea[] = [
@@ -52,7 +53,7 @@ export function createEmptyWorkspace(userId: string, name: string, email: string
     preferences: {
       userId,
       displayName: name || "Explorer",
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      timezone: DEFAULT_TIMEZONE,
       workStartHour: "08:30",
       workEndHour: "17:30",
       maxDailyWorkloadHours: 6,
@@ -877,7 +878,7 @@ export function createDemoWorkspace(): WorkspaceData {
         workflowKey: "daily_briefing",
         label: "Daily Executive Briefing",
         enabled: false,
-        timezone: "UTC",
+        timezone: DEFAULT_TIMEZONE,
         deliveryChannel: "telegram",
         lastRunAt: now.toISOString(),
         lastRunStatus: "success",
@@ -903,7 +904,7 @@ export function createDemoWorkspace(): WorkspaceData {
     preferences: {
       userId,
       displayName: "David",
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      timezone: DEFAULT_TIMEZONE,
       workStartHour: "08:30",
       workEndHour: "17:30",
       maxDailyWorkloadHours: 6,

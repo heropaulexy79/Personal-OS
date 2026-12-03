@@ -17,7 +17,7 @@ import {
   Timer,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
-import { getTodayInTimezone } from "@/lib/recurrence";
+import { getTodayInTimezone, resolveTimezone } from "@/lib/recurrence";
 import {
   calculateDailyExecutionScore,
   formatFriendlyDate,
@@ -37,7 +37,7 @@ import {
 
 export default function ExecutiveCommandCentrePage() {
   const { data } = useOS();
-  const timezone = data.preferences.timezone || "UTC";
+  const timezone = resolveTimezone(data.preferences.timezone);
   const today = getTodayInTimezone(timezone);
   const todayDateObj = parseISO(today);
   const todayFormatted = format(todayDateObj, "EEEE, MMMM d, yyyy");

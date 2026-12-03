@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { format, subDays } from "date-fns";
+import { format, parseISO, subDays } from "date-fns";
 import {
   Archive,
   Check,
@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
-import { todayISO } from "@/lib/utils";
+import { daysAgoISO, todayISO } from "@/lib/utils";
 import {
   Badge,
   Button,
@@ -34,7 +34,8 @@ import type { Habit, HabitFrequency } from "@/types";
 export default function HabitsPage() {
   const { data, createHabit, updateHabit, deleteHabit, toggleHabitEntry, showToast } = useOS();
 
-  const today = todayISO();
+  const tz = data.preferences.timezone;
+  const today = todayISO(tz);
   const [range, setRange] = useState<"week" | "month">("week");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
@@ -67,15 +68,16 @@ export default function HabitsPage() {
 
   const dates = useMemo(() => {
     const count = range === "week" ? 7 : 28;
+    const base = parseISO(today);
     return Array.from({ length: count }, (_, i) => {
-      const d = subDays(new Date(), count - 1 - i);
+      const d = subDays(base, count - 1 - i);
       return {
         iso: format(d, "yyyy-MM-dd"),
         dayLabel: format(d, "EEE"),
         dayNum: format(d, "d"),
       };
     });
-  }, [range]);
+  }, [range, today]);
 
   const activeHabits = data.habits.filter((h) => h.status === "active");
   const pausedOrArchived = data.habits.filter((h) => h.status !== "active");
@@ -86,7 +88,7 @@ export default function HabitsPage() {
   const getConsistency = (habit: Habit, daysCount = 14) => {
     let hits = 0;
     for (let i = 0; i < daysCount; i++) {
-      const d = format(subDays(new Date(), i), "yyyy-MM-dd");
+      const d = daysAgoISO(i, tz);
       if (isCompleted(habit.id, d)) hits++;
     }
     return Math.round((hits / daysCount) * 100);
@@ -95,13 +97,13 @@ export default function HabitsPage() {
   // Detect interrupted habits (active, missed last 2+ days) for "Resume Your Rhythm"
   const interruptedHabits = useMemo(() => {
     return activeHabits.filter((h) => {
-      const d0 = format(subDays(new Date(), 0), "yyyy-MM-dd");
-      const d1 = format(subDays(new Date(), 1), "yyyy-MM-dd");
-      const d2 = format(subDays(new Date(), 2), "yyyy-MM-dd");
+      const d0 = daysAgoISO(0, tz);
+      const d1 = daysAgoISO(1, tz);
+      const d2 = daysAgoISO(2, tz);
       return !isCompleted(h.id, d0) && !isCompleted(h.id, d1) && !isCompleted(h.id, d2);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeHabits, data.habitEntries]);
+  }, [activeHabits, data.habitEntries, tz]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();

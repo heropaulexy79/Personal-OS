@@ -1,6 +1,6 @@
 import { addDays, format, parseISO } from "date-fns";
 import { getAdminDb } from "@/server/firebase-admin";
-import { getTodayInTimezone } from "@/lib/recurrence";
+import { getTodayInTimezone, resolveTimezone } from "@/lib/recurrence";
 import { calculateDailyExecutionScore, timeToMinutes } from "@/lib/utils";
 import type {
   Commitment,
@@ -107,7 +107,7 @@ export class FirestoreBriefingRepository implements BriefingRepository {
     const preferences = prefSnap.exists
       ? (prefSnap.data() as Partial<UserPreferences>)
       : null;
-    const tz = preferences?.timezone?.trim() || "UTC";
+    const tz = resolveTimezone(preferences?.timezone);
     const targetDate = dateHint || getTodayInTimezone(tz);
     const existingPlan = await this.getDailyPlan(userId, targetDate);
 
@@ -192,7 +192,7 @@ export async function getDailyBriefingForUser(
 ): Promise<{ date: string; timezone: string; briefing: DailyBriefing | null }> {
   const repo = options?.repo || new FirestoreBriefingRepository();
   const snap = await repo.loadSnapshotForDate(userId, date);
-  const timezone = snap.preferences?.timezone?.trim() || "UTC";
+  const timezone = resolveTimezone(snap.preferences?.timezone);
   const targetDate = date || getTodayInTimezone(timezone, options?.now);
   const plan = snap.existingPlan || (await repo.getDailyPlan(userId, targetDate));
   return {
@@ -216,7 +216,7 @@ export async function generateAndStoreDailyBriefing(
   const nowIso = now.toISOString();
 
   const snap = await repo.loadSnapshotForDate(userId, options.date);
-  const timezone = snap.preferences?.timezone?.trim() || "UTC";
+  const timezone = resolveTimezone(snap.preferences?.timezone);
   const targetDate = options.date || getTodayInTimezone(timezone, now);
   const planId = `plan_${userId}_${targetDate}`;
 

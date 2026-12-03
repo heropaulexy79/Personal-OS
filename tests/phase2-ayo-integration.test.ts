@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import {
   buildNextRecurringTask,
   computeNextRecurrenceDate,
+  DEFAULT_TIMEZONE,
   getTodayInTimezone,
+  isValidIanaTimezone,
+  resolveTimezone,
 } from "@/lib/recurrence";
 import {
   completeTaskForUser,
@@ -227,6 +230,18 @@ test("Timezone: computes 'today' using user timezone across UTC midnight boundar
   const utcInstant = new Date("2026-12-03T02:30:00.000Z");
   assert.equal(getTodayInTimezone("America/Los_Angeles", utcInstant), "2026-12-02");
   assert.equal(getTodayInTimezone("Asia/Tokyo", utcInstant), "2026-12-03");
+
+  // Africa/Lagos (WAT, UTC+1, no DST): 2026-12-02T23:30:00Z is 2026-12-03 in Lagos,
+  // while still 2026-12-02 in Europe/London (UTC+0 in winter) and UTC.
+  const lagosMidnight = new Date("2026-12-02T23:30:00.000Z");
+  assert.equal(getTodayInTimezone("Africa/Lagos", lagosMidnight), "2026-12-03");
+  assert.equal(getTodayInTimezone("Europe/London", lagosMidnight), "2026-12-02");
+  assert.equal(getTodayInTimezone(undefined, lagosMidnight), "2026-12-03");
+
+  assert.equal(DEFAULT_TIMEZONE, "Africa/Lagos");
+  assert.equal(isValidIanaTimezone("Africa/Lagos"), true);
+  assert.equal(isValidIanaTimezone("Not/A_Zone"), false);
+  assert.equal(resolveTimezone("Not/A_Zone"), "Africa/Lagos");
 });
 
 /* ============================================================================

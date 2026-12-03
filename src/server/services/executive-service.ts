@@ -1,6 +1,6 @@
 import { addDays, format, parseISO, subDays } from "date-fns";
 import { getAdminDb } from "@/server/firebase-admin";
-import { getTodayInTimezone } from "@/lib/recurrence";
+import { getTodayInTimezone, resolveTimezone } from "@/lib/recurrence";
 import { calculateDailyExecutionScore } from "@/lib/utils";
 import type {
   Commitment,
@@ -113,7 +113,7 @@ export async function getExecutiveSummaryForUser(
   const snapshot = await repo.loadUserSnapshot(userId);
   const now = options?.now || new Date();
 
-  const timezone = snapshot.preferences?.timezone?.trim() || "UTC";
+  const timezone = resolveTimezone(snapshot.preferences?.timezone);
   const today = getTodayInTimezone(timezone, now);
   const period: ReportingPeriod = params.period || "7d";
 
@@ -265,7 +265,7 @@ export async function getExecutiveSummaryForUser(
 
   if (!snapshot.preferences?.timezone) {
     dataLimitations.push(
-      "User timezone preference is not configured; UTC was used as fallback."
+      `User timezone preference is not configured; ${timezone} was used as fallback.`
     );
   }
   if (tasks.length === 0) {

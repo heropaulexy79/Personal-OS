@@ -50,7 +50,7 @@ export function QuickCaptureModal() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           input: rawInput.trim(),
-          today: todayISO(),
+          today: todayISO(data.preferences.timezone),
           projects: data.projects.map((p) => ({
             id: p.id,
             title: p.title,
@@ -83,8 +83,8 @@ export function QuickCaptureModal() {
       title: draft.title.trim(),
       status: "todo",
       priority: draft.priority,
-      dueDate: draft.dueDate || todayISO(),
-      scheduledDate: draft.dueDate || todayISO(),
+      dueDate: draft.dueDate || todayISO(data.preferences.timezone),
+      scheduledDate: draft.dueDate || todayISO(data.preferences.timezone),
       estimatedMinutes: Number(draft.estimatedMinutes) || 45,
       actualMinutes: 0,
       projectId: draft.projectId || undefined,

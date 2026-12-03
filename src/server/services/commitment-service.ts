@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { getAdminDb } from "@/server/firebase-admin";
+import { getTodayInTimezone, resolveTimezone } from "@/lib/recurrence";
 import type { Commitment, CommitmentChannel, CommitmentStatus } from "@/types";
 
 if (typeof window !== "undefined") {
@@ -68,6 +69,7 @@ export function isValidCommitmentTransition(
 }
 
 export interface CommitmentRepository {
+  getUserTimezone?(userId: string): Promise<string>;
   listUserCommitments(userId: string): Promise<Commitment[]>;
   getCommitmentById(id: string): Promise<Commitment | null>;
   saveCommitment(commitment: Commitment): Promise<void>;
@@ -89,6 +91,13 @@ function stripUndefined<T>(obj: T): T {
 }
 
 export class FirestoreCommitmentRepository implements CommitmentRepository {
+  async getUserTimezone(userId: string): Promise<string> {
+    const db = getAdminDb();
+    const snap = await db.collection("userPreferences").doc(userId).get();
+    const tz = snap.exists ? (snap.data()?.timezone as string | undefined) : undefined;
+    return resolveTimezone(tz);
+  }
+
   async listUserCommitments(userId: string): Promise<Commitment[]> {
     const db = getAdminDb();
     const snap = await db
@@ -159,16 +168,22 @@ function defaultRepo(): CommitmentRepository {
 export async function listCommitmentsForUser(
   userId: string,
   filters: ListCommitmentsFilter = {},
-  options?: { repo?: CommitmentRepository }
+  options?: { repo?: CommitmentRepository; now?: Date }
 ): Promise<{
   commitments: Commitment[];
   totalMatched: number;
   limit: number;
   offset: number;
   hasMore: boolean;
+  today: string;
+  timezone: string;
 }> {
   const repo = options?.repo || defaultRepo();
-  const all = await repo.listUserCommitments(userId);
+  const [timezone, all] = await Promise.all([
+    repo.getUserTimezone ? repo.getUserTimezone(userId) : Promise.resolve(resolveTimezone()),
+    repo.listUserCommitments(userId),
+  ]);
+  const today = getTodayInTimezone(timezone, options?.now);
   let filtered = all.filter((c) => c.userId === userId);
 
   if (filters.status) {
@@ -207,6 +222,8 @@ export async function listCommitmentsForUser(
     limit,
     offset,
     hasMore: offset + page.length < totalMatched,
+    today,
+    timezone,
   };
 }
 

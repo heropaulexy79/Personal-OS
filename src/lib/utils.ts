@@ -1,7 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { format, subDays, parseISO } from "date-fns";
-import { getTodayInTimezone } from "@/lib/recurrence";
+import { addDays, format, subDays, parseISO } from "date-fns";
+import { DEFAULT_TIMEZONE, getTodayInTimezone } from "@/lib/recurrence";
 import type {
   ExecutionScoreWeights,
   FocusSession,
@@ -19,12 +19,16 @@ export function uid(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function todayISO(): string {
-  return format(new Date(), "yyyy-MM-dd");
+export function todayISO(timeZone?: string): string {
+  return getTodayInTimezone(timeZone || DEFAULT_TIMEZONE);
 }
 
-export function daysAgoISO(days: number): string {
-  return format(subDays(new Date(), days), "yyyy-MM-dd");
+export function daysAgoISO(days: number, timeZone?: string): string {
+  return format(subDays(parseISO(todayISO(timeZone)), days), "yyyy-MM-dd");
+}
+
+export function daysFromNowISO(days: number, timeZone?: string): string {
+  return format(addDays(parseISO(todayISO(timeZone)), days), "yyyy-MM-dd");
 }
 
 export function getGreeting(): string {

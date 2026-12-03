@@ -1,15 +1,57 @@
 import { addDays, addMonths, format, parseISO } from "date-fns";
 import type { Recurrence, Task } from "@/types";
 
+export const DEFAULT_TIMEZONE = "Africa/Lagos";
+
+export const COMMON_TIMEZONES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "Africa/Lagos", label: "Africa/Lagos (WAT, UTC+1)" },
+  { value: "UTC", label: "UTC (Coordinated Universal Time)" },
+  { value: "Europe/London", label: "Europe/London (GMT/BST)" },
+  { value: "Europe/Berlin", label: "Europe/Berlin (CET/CEST)" },
+  { value: "Africa/Johannesburg", label: "Africa/Johannesburg (SAST, UTC+2)" },
+  { value: "Africa/Nairobi", label: "Africa/Nairobi (EAT, UTC+3)" },
+  { value: "Asia/Dubai", label: "Asia/Dubai (GST, UTC+4)" },
+  { value: "America/New_York", label: "America/New_York (ET)" },
+  { value: "America/Chicago", label: "America/Chicago (CT)" },
+  { value: "America/Los_Angeles", label: "America/Los_Angeles (PT)" },
+  { value: "Asia/Singapore", label: "Asia/Singapore (SGT, UTC+8)" },
+  { value: "Asia/Tokyo", label: "Asia/Tokyo (JST, UTC+9)" },
+];
+
+/**
+ * Checks whether a string is a valid IANA timezone identifier supported by Intl.
+ */
+export function isValidIanaTimezone(timeZone?: string): boolean {
+  const tz = timeZone?.trim();
+  if (!tz) return false;
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns the trimmed IANA timezone if valid, otherwise DEFAULT_TIMEZONE ("Africa/Lagos").
+ */
+export function resolveTimezone(timeZone?: string): string {
+  const tz = timeZone?.trim();
+  if (tz && isValidIanaTimezone(tz)) {
+    return tz;
+  }
+  return DEFAULT_TIMEZONE;
+}
+
 /**
  * Returns today's calendar date (YYYY-MM-DD) in the specified IANA timezone.
- * Falls back safely to UTC if the timezone is missing or invalid.
+ * Falls back safely to DEFAULT_TIMEZONE ("Africa/Lagos") if missing or invalid.
  */
 export function getTodayInTimezone(
   timeZone?: string,
   now: Date = new Date()
 ): string {
-  const tz = timeZone && timeZone.trim() ? timeZone.trim() : "UTC";
+  const tz = resolveTimezone(timeZone);
   try {
     // en-CA formats deterministically as YYYY-MM-DD
     return new Intl.DateTimeFormat("en-CA", {
@@ -92,7 +134,7 @@ export function buildNextRecurringTask(
     completedTask.dueDate ||
     completedTask.scheduledDate ||
     options?.fallbackTodayISO ||
-    getTodayInTimezone("UTC");
+    getTodayInTimezone(DEFAULT_TIMEZONE);
 
   const nextDueDate = computeNextRecurrenceDate(baseDue, completedTask.recurrence);
 

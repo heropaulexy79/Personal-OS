@@ -17,7 +17,7 @@ import {
   YAxis,
 } from "recharts";
 import { useOS } from "@/context/OSContext";
-import { calculateDailyExecutionScore } from "@/lib/utils";
+import { calculateDailyExecutionScore, daysAgoISO } from "@/lib/utils";
 import {
   Badge,
   Card,
@@ -111,13 +111,14 @@ export default function AnalyticsPage() {
   }, [data.tasks]);
 
   // Habit Consistency (14 days)
+  const tz = data.preferences.timezone;
   const habitStats = useMemo(() => {
     return data.habits
       .filter((h) => h.status === "active")
       .map((h) => {
         let hits = 0;
         for (let i = 0; i < 14; i++) {
-          const iso = format(subDays(new Date(), i), "yyyy-MM-dd");
+          const iso = daysAgoISO(i, tz);
           if (data.habitEntries.some((e) => e.habitId === h.id && e.date === iso && e.completed)) {
             hits++;
           }
@@ -128,7 +129,7 @@ export default function AnalyticsPage() {
           pct: Math.round((hits / 14) * 100),
         };
       });
-  }, [data.habits, data.habitEntries]);
+  }, [data.habits, data.habitEntries, tz]);
 
   // Summary KPIs
   const totalFocusHours = Number(
@@ -149,10 +150,10 @@ export default function AnalyticsPage() {
   // Weekly Comparison: This 7 days vs Previous 7 days (real stored data)
   const weeklyComparison = useMemo(() => {
     const thisWeekDates = new Set(
-      Array.from({ length: 7 }, (_, i) => format(subDays(new Date(), i), "yyyy-MM-dd"))
+      Array.from({ length: 7 }, (_, i) => daysAgoISO(i, tz))
     );
     const prevWeekDates = new Set(
-      Array.from({ length: 7 }, (_, i) => format(subDays(new Date(), i + 7), "yyyy-MM-dd"))
+      Array.from({ length: 7 }, (_, i) => daysAgoISO(i + 7, tz))
     );
 
     const thisFocus = Number(

@@ -89,6 +89,8 @@ export async function GET(req: Request) {
       {
         commitments: result.commitments,
         meta: {
+          today: result.today,
+          timezone: result.timezone,
           returned: result.commitments.length,
           totalMatched: result.totalMatched,
           limit: result.limit,

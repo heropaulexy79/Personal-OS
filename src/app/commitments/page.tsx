@@ -20,7 +20,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
-import { formatFriendlyDate, todayISO } from "@/lib/utils";
+import { daysFromNowISO, formatFriendlyDate, todayISO } from "@/lib/utils";
 import {
   Badge,
   Button,
@@ -39,8 +39,9 @@ export default function CommitmentsPage() {
   const { data, createCommitment, updateCommitment, deleteCommitment, showToast } = useOS();
   const commitments = useMemo(() => data.commitments || [], [data.commitments]);
 
-  const today = todayISO();
-  const dueSoonLimit = format(addDays(new Date(), 3), "yyyy-MM-dd");
+  const tz = data.preferences.timezone;
+  const today = todayISO(tz);
+  const dueSoonLimit = daysFromNowISO(3, tz);
 
   const [tab, setTab] = useState<StatusTab>("open");
   const [searchPerson, setSearchPerson] = useState("");

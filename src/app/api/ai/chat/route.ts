@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callGroq, isGroqConfigured } from "@/lib/groq";
 import { authenticateAIRequest } from "@/server/auth/verify-user";
-import { addDays, format } from "date-fns";
+import { addDays, format, parseISO } from "date-fns";
 
 const ChatSchema = z.object({
   message: z.string().min(1),
@@ -79,7 +79,7 @@ function buildSmartMockReply(
     (t) => t.scheduledDate === ctx.today || t.dueDate === ctx.today
   );
   const overdueTasks = ctx.openTasks.filter((t) => t.dueDate && t.dueDate < ctx.today);
-  const tomorrow = format(addDays(new Date(), 1), "yyyy-MM-dd");
+  const tomorrow = format(addDays(parseISO(ctx.today), 1), "yyyy-MM-dd");
 
   const proposedActions: Array<{
     id: string;

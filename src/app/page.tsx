@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { format, subDays } from "date-fns";
+import { format, parseISO, subDays } from "date-fns";
 import {
   ArrowRight,
   Calendar,
@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
 import { authFetch } from "@/lib/api-client";
+import { getTodayInTimezone } from "@/lib/recurrence";
 import {
   calculateDailyExecutionScore,
   formatFriendlyDate,
@@ -58,8 +59,9 @@ export default function OverviewPage() {
     setQuickCaptureOpen,
   } = useOS();
 
-  const today = todayISO();
-  const todayFormatted = format(new Date(), "EEEE, MMMM d, yyyy");
+  const tz = data.preferences.timezone;
+  const today = todayISO(tz);
+  const todayFormatted = format(parseISO(today), "EEEE, MMMM d, yyyy");
 
   const todayTasks = useMemo(
     () =>
@@ -67,9 +69,9 @@ export default function OverviewPage() {
         (t) =>
           t.scheduledDate === today ||
           t.dueDate === today ||
-          t.completedAt?.startsWith(today)
+          (t.completedAt && getTodayInTimezone(tz, new Date(t.completedAt)) === today)
       ),
-    [data.tasks, today]
+    [data.tasks, today, tz]
   );
 
   const overdueTasks = useMemo(
@@ -150,6 +152,7 @@ export default function OverviewPage() {
     () =>
       calculateDailyExecutionScore({
         date: today,
+        timezone: tz,
         tasks: data.tasks,
         habits: data.habits,
         habitEntries: data.habitEntries,
@@ -158,13 +161,14 @@ export default function OverviewPage() {
         focusTargetMinutes: data.preferences.dailyFocusTargetMinutes,
         weights: data.preferences.scoreWeights,
       }),
-    [data, today]
+    [data, today, tz]
   );
 
   // 7-day consistency strip
   const weeklyConsistency = useMemo(() => {
+    const base = parseISO(today);
     return Array.from({ length: 7 }, (_, i) => {
-      const d = subDays(new Date(), 6 - i);
+      const d = subDays(base, 6 - i);
       const dateStr = format(d, "yyyy-MM-dd");
       const dayLabel = format(d, "EEE");
       const habitsDone = activeHabits.filter((h) =>
@@ -177,7 +181,7 @@ export default function OverviewPage() {
         .reduce((a, b) => a + b.actualMinutes, 0);
       return { dateStr, dayLabel, pct, focusMins };
     });
-  }, [activeHabits, data.habitEntries, data.focusSessions]);
+  }, [activeHabits, data.habitEntries, data.focusSessions, today]);
 
   // AI Daily Insight
   const [insight, setInsight] = useState<DailyInsightResponse | null>(null);

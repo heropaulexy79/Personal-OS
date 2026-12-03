@@ -5,7 +5,7 @@ import { Check, Loader2, Send, Sparkles, X } from "lucide-react";
 import { subDays, format } from "date-fns";
 import { useOS } from "@/context/OSContext";
 import { authFetch } from "@/lib/api-client";
-import { todayISO, uid } from "@/lib/utils";
+import { daysAgoISO, todayISO, uid } from "@/lib/utils";
 import { Badge, Button } from "@/components/ui/primitives";
 import type { AIConversation, AIMessage, AIProposedAction } from "@/types";
 
@@ -105,9 +105,10 @@ export function AssistantPanel({
   }, [conversation.messages.length, sending]);
 
   const buildWorkspaceContext = () => {
-    const today = todayISO();
+    const tz = data.preferences.timezone;
+    const today = todayISO(tz);
     const last7Dates = new Set(
-      Array.from({ length: 7 }, (_, i) => format(subDays(new Date(), i), "yyyy-MM-dd"))
+      Array.from({ length: 7 }, (_, i) => daysAgoISO(i, tz))
     );
 
     const focusMinutesLast7Days = data.focusSessions

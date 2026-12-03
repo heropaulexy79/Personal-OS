@@ -17,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
-import { formatFriendlyDate, formatMinutes, todayISO, uid } from "@/lib/utils";
+import { daysFromNowISO, formatFriendlyDate, formatMinutes, todayISO, uid } from "@/lib/utils";
 import {
   Badge,
   Button,
@@ -47,7 +47,8 @@ export default function TasksPage() {
     showToast,
   } = useOS();
 
-  const today = todayISO();
+  const tz = data.preferences.timezone;
+  const today = todayISO(tz);
   const [view, setView] = useState<ViewMode>("list");
   const [calendarMonth, setCalendarMonth] = useState<Date>(() => new Date());
   const [smartFilter, setSmartFilter] = useState<SmartFilter>("all");
@@ -312,7 +313,7 @@ export default function TasksPage() {
               size="xs"
               variant="outline"
               onClick={() => {
-                const tomorrow = format(addDays(new Date(), 1), "yyyy-MM-dd");
+                const tomorrow = daysFromNowISO(1, tz);
                 bulkUpdateTasks(selectedIds, { scheduledDate: tomorrow, dueDate: tomorrow });
                 setSelectedIds([]);
               }}
