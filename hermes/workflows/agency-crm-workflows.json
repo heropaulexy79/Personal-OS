@@ -1,0 +1,44 @@
+{
+  "_comment": "STAGED INACTIVE CONFIGURATION — Do NOT install or enable in Hermes cron without separate owner approval.",
+  "timezone": "Africa/Lagos",
+  "activated": false,
+  "workflows": [
+    {
+      "workflowKey": "agency_lead_generation",
+      "label": "Agency Lead Generation (Daily)",
+      "schedule": "0 9 * * *",
+      "timezone": "Africa/Lagos",
+      "enabled": false,
+      "identityProfile": "hermes_research",
+      "skill": "agency-lead-generation",
+      "deliveryChannels": ["whatsapp"],
+      "safetyGates": {
+        "autoOutreach": false,
+        "requireOwnerApprovalForExternalActions": true,
+        "allowFakeFallbackLeads": false,
+        "recordWorkflowRunKey": "agency_lead_generation"
+      }
+    },
+    {
+      "workflowKey": "agency_execution_watchdog",
+      "label": "Agency Execution Lease Watchdog",
+      "schedule": "*/5 * * * *",
+      "timezone": "Africa/Lagos",
+      "enabled": false,
+      "identityProfile": "hermes_coordinator",
+      "mcpTool": "agency_sweep_expired_executions",
+      "parameters": {
+        "maxBatch": 25
+      },
+      "deliveryChannels": ["whatsapp"],
+      "safetyGates": {
+        "neverAutoRetryUnknownOutcome": true,
+        "respectLeaseFencingTokens": true,
+        "alertOnlyWhenSweptCountGtZero": true,
+        "noExternalCommunications": true,
+        "noFinancialOperations": true
+      }
+    }
+  ]
+}
+

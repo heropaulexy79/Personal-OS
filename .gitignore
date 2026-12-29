@@ -32,6 +32,10 @@ yarn-error.log*
 .env*
 !.env.example
 
+# standalone lead-gen private exclusion configuration
+hermes/standalone-leadgen/config/
+**/personal_exclusions.json
+
 # vercel
 .vercel
 

@@ -59,3 +59,29 @@
 - **Verdict:** **CONDITIONAL GO** (no unresolved critical or high-severity architectural contradictions).
 - **Compliance:** Documentation-only. Zero application, config, Firebase, Vercel, VPS, Hermes, MCP, cron, or Git changes made.
 
+---
+
+## 5. Standalone Hermes Lead-Generation Operating Mode — Phase 3.4.1 Cutover Addendum (2026-12-29)
+
+> **Scope Note (Historical Decisions Preserved):** Sections 1–4 above remain unchanged and continue to govern the full Personal OS Agency CRM (`v1.3`) architecture once Personal OS / Firestore integration is activated. During the temporary **Standalone Hermes VPS SQLite Operating Mode** (decoupled from Personal OS, Firebase, Firestore, Vercel, and MCP), production cutover on `ayo-vps` is governed by **`docs/AGENCY_LEADGEN_PHASE_3_4_CORRECTED_CUTOVER_SPEC.md`** (superseding `docs/STANDALONE_HERMES_PHASE_3_4_CUTOVER_PLAN.md`) and the decisions below.
+
+### 5.1 Authoritative Owner Decisions (Phase 3.4.1)
+
+| ID | Owner Decision | Scope & Constraint | Status |
+|---|---|---|---|
+| **SLG-D1** | **Cron Architecture = Option C1:** Retain existing cron `3580d445c8fa` (`0 9 * * *` `Africa/Lagos`, `ayo-chief-of-staff`) narrowed during future Stage 4 cutover to **freelance-only discovery** (`agency-freelance.jsonl`, removing only direct-agency prospecting and expired `2026-12-31` cash-target text); create **one dedicated standalone agency cron** (`agency-lead-generation-standalone` → `agency_leads.sqlite`). | Do **not** create an additional freelance cron; do **not** merge freelance records into SQLite; freeze `agency-prospects.jsonl` as a read-only archive; protect all 42 other cron jobs (including Chief-of-Staff briefings and inbound WhatsApp monitors `01e34f294da5` & `028ea0bae9ec`). | Approved architecture; **cutover not yet authorized** |
+| **SLG-D2** | **Delivery = Local-Only Initially (`deliver: null`):** No WhatsApp delivery, no email delivery, and no outbound prospect communication from the standalone agency cron. | Any WhatsApp-format digest generated during validation must remain a local disk file/artifact and must never be transmitted. *(Note: CRM decision `D-17` applies only to future Personal OS CRM integration, not temporary standalone mode.)* | Approved policy |
+| **SLG-D3** | **Validation = One Controlled `v1.3.0` Unattended Run Approved in Principle:** Deployed `v1.3.0` (`39/39` unit tests passed) has not yet executed an unattended Hermes run. | Subject to verified manual backup, 9 preflight checks, unique run ID, zero retries on failure, zero cron invocation, and zero outbound messages. **Not authorized for immediate execution.** | Approved in principle; **requires separate Stage 2 execution authorization** |
+| **SLG-D4** | **Proposed Schedule = `15 9 * * *` (`09:15 Africa/Lagos`), `catch_up: false`:** Proposed schedule only — **not yet proven contention-free**. | Mandatory Stage 3 remote verification of all 43 cron schedules, runtimes, scheduler behavior, one-off jobs, and provider quotas required before activation. Do not silently alter if unsuitable; report evidence and recommend an alternative. | Proposed; **pending Stage 3 remote verification** |
+| **SLG-D5** | **Personal Exclusions & Manual Backups:** Approve restricted `/root/.hermes/standalone-leadgen/config/personal_exclusions.json` (`0600`, untracked) with deterministic fail-closed code enforcement. Defer automated backup cron creation; continue verified manual backups. | Zero guessed identities; zero private-name leakage in logs/reports; zero automated backup cron created without new owner approval. | Approved policy; **code enforcement not yet implemented** |
+
+### 5.2 Mandatory Pre-Cutover Engineering Corrections (Phase 3.5 `v1.4.0` — Implemented Locally, Not Yet Deployed to VPS)
+
+| ID | Mandatory Requirement | Local `v1.4.0` State | VPS State & Remaining Gate |
+|---|---|---|---|
+| **SLG-C1** | **Deterministic Fail-Closed Personal-Exclusion Enforcement** (`exclusions.py`, `personal_exclusions.json`, `0600`, normalized name/alias/domain/URL/alternative-field checks on both `INSERT` & `UPDATE`, zero private-name leakage, `10` unit tests). | **Implemented & locally tested** (`10/10` new unit tests passing; `.gitignore` updated). | **Not deployed to VPS** (VPS still runs `v1.3.0`). Requires separate deployment authorization & VPS `personal_exclusions.json` setup. |
+| **SLG-C2** | **Immutable `run_daily_YYYY-MM-DD` & Sequential Authorized Retry Policy** (`run_daily_YYYY-MM-DD_retry_01`, `_retry_02`, ..., non-overwrite of completed/failed runs, atomic duplicate-ID rejection, `6` unit tests). | **Implemented & locally tested** (`6/6` new unit tests passing; `ON CONFLICT DO UPDATE` removed). | **Not deployed to VPS** (VPS still runs `v1.3.0`). Requires separate deployment authorization. |
+| **SLG-C3** | **Remote Contention Verification of `09:15 Africa/Lagos`** (verify all enabled jobs, p50/p95/max durations, scheduler concurrency, model quotas, and one-off jobs). | N/A (remote VPS check). | **Not yet remotely verified** — must complete read-only in separately authorized Stage 3. |
+| **SLG-C4** | **Separate Research, Ingestion, Reporting & Overall Status Model** (`research_status`, `ingestion_status`, `reporting_status`, `overall_status` incl. `completed_with_warnings`, report-only retry with zero DB re-ingestion, `7` unit tests). | **Implemented & locally tested** (`7/7` new unit tests passing; additive `runs` migration verified). | **Not deployed to VPS** (VPS still runs `v1.3.0`). Requires separate deployment authorization. |
+
+
