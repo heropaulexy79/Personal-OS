@@ -34,6 +34,8 @@ export interface CreateTaskInput {
   category?: string;
   goalId?: string;
   projectId?: string;
+  opportunityId?: string;
+  contactId?: string;
   recurrence?: Recurrence;
   subtasks?: Subtask[];
   whyItMatters?: string;
@@ -53,6 +55,8 @@ export interface UpdateTaskInput {
   category?: string;
   goalId?: string | null;
   projectId?: string | null;
+  opportunityId?: string | null;
+  contactId?: string | null;
   recurrence?: Recurrence;
   subtasks?: Subtask[];
   whyItMatters?: string | null;
@@ -67,6 +71,8 @@ export interface TaskRepository {
   createTaskIfAbsent(task: Task): Promise<{ created: boolean; task: Task }>;
   ownsGoal(userId: string, goalId: string): Promise<boolean>;
   ownsProject(userId: string, projectId: string): Promise<boolean>;
+  ownsOpportunity?(userId: string, opportunityId: string): Promise<boolean>;
+  ownsContact?(userId: string, contactId: string): Promise<boolean>;
 }
 
 function stripUndefined<T>(obj: T): T {
@@ -144,6 +150,18 @@ export class FirestoreTaskRepository implements TaskRepository {
   async ownsProject(userId: string, projectId: string): Promise<boolean> {
     const db = getAdminDb();
     const snap = await db.collection("projects").doc(projectId).get();
+    return snap.exists && snap.data()?.userId === userId;
+  }
+
+  async ownsOpportunity(userId: string, opportunityId: string): Promise<boolean> {
+    const db = getAdminDb();
+    const snap = await db.collection("agencyOpportunities").doc(opportunityId).get();
+    return snap.exists && snap.data()?.userId === userId;
+  }
+
+  async ownsContact(userId: string, contactId: string): Promise<boolean> {
+    const db = getAdminDb();
+    const snap = await db.collection("agencyContacts").doc(contactId).get();
     return snap.exists && snap.data()?.userId === userId;
   }
 }
@@ -275,6 +293,28 @@ export async function createTaskForUser(
     }
   }
 
+  if (input.opportunityId && repo.ownsOpportunity) {
+    const validOpp = await repo.ownsOpportunity(userId, input.opportunityId);
+    if (!validOpp) {
+      throw new TaskServiceError(
+        400,
+        "invalid_opportunity_id",
+        "Referenced opportunityId does not exist or does not belong to this user."
+      );
+    }
+  }
+
+  if (input.contactId && repo.ownsContact) {
+    const validContact = await repo.ownsContact(userId, input.contactId);
+    if (!validContact) {
+      throw new TaskServiceError(
+        400,
+        "invalid_contact_id",
+        "Referenced contactId does not exist or does not belong to this user."
+      );
+    }
+  }
+
   const now = options?.now || new Date();
   const nowIso = now.toISOString();
   const id = options?.idempotencyKey
@@ -300,6 +340,8 @@ export async function createTaskForUser(
     actualMinutes: 0,
     goalId: input.goalId || undefined,
     projectId: input.projectId || undefined,
+    opportunityId: input.opportunityId || undefined,
+    contactId: input.contactId || undefined,
     category: input.category?.trim() || "Personal Development",
     recurrence: input.recurrence || "none",
     subtasks: (input.subtasks || []).map((st) => ({
@@ -405,6 +447,18 @@ export async function updateTaskForUser(
         : patch.projectId !== undefined
         ? patch.projectId
         : existing.projectId,
+    opportunityId:
+      patch.opportunityId === null
+        ? undefined
+        : patch.opportunityId !== undefined
+        ? patch.opportunityId
+        : existing.opportunityId,
+    contactId:
+      patch.contactId === null
+        ? undefined
+        : patch.contactId !== undefined
+        ? patch.contactId
+        : existing.contactId,
     recurrence: patch.recurrence ?? existing.recurrence,
     subtasks: patch.subtasks !== undefined ? patch.subtasks : existing.subtasks,
     whyItMatters:

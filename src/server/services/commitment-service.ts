@@ -27,6 +27,7 @@ export interface CreateCommitmentInput {
   status?: CommitmentStatus;
   linkedTaskId?: string;
   linkedGoalId?: string;
+  opportunityId?: string;
 }
 
 export interface UpdateCommitmentInput {
@@ -38,6 +39,7 @@ export interface UpdateCommitmentInput {
   status?: CommitmentStatus;
   linkedTaskId?: string | null;
   linkedGoalId?: string | null;
+  opportunityId?: string | null;
 }
 
 export class CommitmentServiceError extends Error {
@@ -78,6 +80,7 @@ export interface CommitmentRepository {
   ): Promise<{ created: boolean; commitment: Commitment }>;
   ownsTask(userId: string, taskId: string): Promise<boolean>;
   ownsGoal(userId: string, goalId: string): Promise<boolean>;
+  ownsOpportunity?(userId: string, opportunityId: string): Promise<boolean>;
 }
 
 function stripUndefined<T>(obj: T): T {
@@ -157,6 +160,12 @@ export class FirestoreCommitmentRepository implements CommitmentRepository {
   async ownsGoal(userId: string, goalId: string): Promise<boolean> {
     const db = getAdminDb();
     const snap = await db.collection("goals").doc(goalId).get();
+    return snap.exists && snap.data()?.userId === userId;
+  }
+
+  async ownsOpportunity(userId: string, opportunityId: string): Promise<boolean> {
+    const db = getAdminDb();
+    const snap = await db.collection("agencyOpportunities").doc(opportunityId).get();
     return snap.exists && snap.data()?.userId === userId;
   }
 }
@@ -256,6 +265,17 @@ export async function createCommitmentForUser(
     }
   }
 
+  if (input.opportunityId && repo.ownsOpportunity) {
+    const validOpp = await repo.ownsOpportunity(userId, input.opportunityId);
+    if (!validOpp) {
+      throw new CommitmentServiceError(
+        400,
+        "invalid_opportunity_id",
+        "Referenced opportunityId does not exist or does not belong to this user."
+      );
+    }
+  }
+
   const now = options?.now || new Date();
   const nowIso = now.toISOString();
   const id = options?.idempotencyKey
@@ -280,6 +300,7 @@ export async function createCommitmentForUser(
     status,
     linkedTaskId: input.linkedTaskId || undefined,
     linkedGoalId: input.linkedGoalId || undefined,
+    opportunityId: input.opportunityId || undefined,
     source: "ayo",
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -379,6 +400,12 @@ export async function updateCommitmentForUser(
         : patch.linkedGoalId !== undefined
         ? patch.linkedGoalId
         : existing.linkedGoalId,
+    opportunityId:
+      patch.opportunityId === null
+        ? undefined
+        : patch.opportunityId !== undefined
+        ? patch.opportunityId
+        : existing.opportunityId,
     resolvedAt: isResolved
       ? existing.resolvedAt || nowIso
       : patch.status !== undefined
