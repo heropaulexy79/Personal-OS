@@ -83,14 +83,33 @@ const defaultFirestoreAuditWriter: AuditWriter = {
   },
 };
 
-export async function recordActivityLog(
-  input: AuditLogInput,
-  options?: { writer?: AuditWriter }
-): Promise<AuditLogRecord> {
-  const timestamp = input.timestamp || new Date().toISOString();
-  const id = `log_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+import type { Transaction } from "firebase-admin/firestore";
 
-  const record: AuditLogRecord = {
+/**
+ * Generates a deterministic audit log ID from `requestId` + `action` so retried
+ * Firestore transactions never create duplicate `agentActivityLogs` rows.
+ */
+export function buildDeterministicAuditLogId(requestId: string, action: string): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(`${requestId.trim()}\n${action.trim()}`, "utf8")
+    .digest("hex")
+    .slice(0, 20);
+  return `log_${hash}`;
+}
+
+export function buildAuditLogRecord(
+  input: AuditLogInput,
+  options?: { id?: string; deterministic?: boolean }
+): AuditLogRecord {
+  const timestamp = input.timestamp || new Date().toISOString();
+  const id =
+    options?.id ||
+    (options?.deterministic
+      ? buildDeterministicAuditLogId(input.requestId, input.action)
+      : `log_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`);
+
+  return {
     id,
     userId: input.userId,
     actor: input.actor,
@@ -103,7 +122,41 @@ export async function recordActivityLog(
     summary: sanitizeAuditSummary(input.summary),
     timestamp,
   };
+}
 
+/**
+ * Fail-closed transactional audit writer.
+ * Call inside the write phase of a Firestore `runTransaction()` with a pre-allocated
+ * deterministic `record.id` so contention retries never duplicate logs.
+ */
+export function writeAuditLogInTx(
+  tx: Transaction,
+  db: FirebaseFirestore.Firestore,
+  record: AuditLogRecord
+): void {
+  const payload: Record<string, unknown> = {
+    id: record.id,
+    userId: record.userId,
+    actor: record.actor,
+    action: record.action,
+    resourceType: record.resourceType,
+    requestId: record.requestId,
+    channel: record.channel,
+    status: record.status,
+    summary: record.summary,
+    timestamp: record.timestamp,
+  };
+  if (record.resourceId) {
+    payload.resourceId = record.resourceId;
+  }
+  tx.set(db.collection("agentActivityLogs").doc(record.id), payload);
+}
+
+export async function recordActivityLog(
+  input: AuditLogInput,
+  options?: { writer?: AuditWriter }
+): Promise<AuditLogRecord> {
+  const record = buildAuditLogRecord(input);
   const writer = options?.writer || defaultFirestoreAuditWriter;
   await writer.write(record);
   return record;

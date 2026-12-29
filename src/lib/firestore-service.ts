@@ -4,7 +4,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   setDoc,
@@ -249,14 +251,20 @@ export function subscribeToUserActivityLogs(
   onError?: (error: Error) => void
 ): Unsubscribe {
   if (!db) return () => {};
-  const q = query(collection(db, "agentActivityLogs"), where("userId", "==", userId));
+  // Uses composite index (userId ASC, timestamp DESC) from firestore.indexes.json
+  const q = query(
+    collection(db, "agentActivityLogs"),
+    where("userId", "==", userId),
+    orderBy("timestamp", "desc"),
+    limit(200)
+  );
   return onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs
-        .map((d) => ({ ...(d.data() as AgentActivityLog), id: d.id }))
-        .sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""))
-        .slice(0, 200);
+      const items = snap.docs.map((d) => ({
+        ...(d.data() as AgentActivityLog),
+        id: d.id,
+      }));
       onLogs(items);
     },
     (err) => onError?.(err)
@@ -311,15 +319,34 @@ export async function removeDocument(collectionName: string, id: string): Promis
   await deleteDoc(doc(db, collectionName, id));
 }
 
+// Immutable audit & Agency CRM financial collections are NEVER wiped by deleteAllUserData().
+const PRESERVED_COLLECTIONS: ReadonlySet<string> = new Set([
+  "agentActivityLogs",
+  "agencySettings",
+  "agencyOpportunities",
+  "agencyContacts",
+  "agencyActivities",
+  "agencyProposals",
+  "agencyInvoices",
+  "agencyPayments",
+  "agencyExecutions",
+  "agencyMonthlyCloses",
+]);
+
+const DELETE_BATCH_CHUNK_SIZE = 450; // Safe margin under Firestore's 500-write batch cap
+
 export async function deleteAllUserData(userId: string): Promise<void> {
   if (!db) return;
   for (const colName of USER_COLLECTIONS) {
+    if (PRESERVED_COLLECTIONS.has(colName)) continue;
     const q = query(collection(db, colName), where("userId", "==", userId));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      const batch = writeBatch(db);
-      snap.docs.forEach((d) => batch.delete(d.ref));
-      await batch.commit();
+      for (let i = 0; i < snap.docs.length; i += DELETE_BATCH_CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        snap.docs.slice(i, i + DELETE_BATCH_CHUNK_SIZE).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
     }
   }
   await deleteDoc(doc(db, "userPreferences", userId));

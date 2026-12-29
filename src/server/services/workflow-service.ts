@@ -13,6 +13,7 @@ export const ALLOWED_WORKFLOW_KEYS: Record<WorkflowKey, string> = {
   evening_checkin: "Evening Check-In",
   weekly_executive_review: "Weekly Executive Review",
   overdue_commitment_watchdog: "Overdue Commitment Watchdog",
+  agency_lead_generation: "Agency Lead Generation",
 };
 
 export function isAllowedWorkflowKey(key: string): key is WorkflowKey {

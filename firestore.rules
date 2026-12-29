@@ -148,6 +148,73 @@ service cloud.firestore {
     match /ayoNonces/{nonceId} {
       allow read, write: if false;
     }
+
+    // ---- Agency CRM v1.3 (Owner read-only; ALL writes strictly via server API / Admin SDK) ----
+    match /agencySettings/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    match /agencyOpportunities/{opportunityId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyContacts/{contactId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyActivities/{activityId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyProposals/{proposalId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyInvoices/{invoiceId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyPayments/{paymentId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyExecutions/{executionId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    match /agencyMonthlyCloses/{closeId} {
+      allow read: if isResourceOwner();
+      allow write: if false;
+    }
+
+    // ---- Server-only operational collections (no browser read or write) ----
+    match /agencyCounters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /serviceIdentities/{keyId} {
+      allow read, write: if false;
+    }
+
+    match /idempotencyKeys/{idemId} {
+      allow read, write: if false;
+    }
+
+    match /rateLimitBuckets/{bucketId} {
+      allow read, write: if false;
+    }
+
+    match /paymentRefs/{refId} {
+      allow read, write: if false;
+    }
   }
 }
 

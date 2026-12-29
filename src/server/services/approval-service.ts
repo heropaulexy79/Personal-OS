@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Transaction } from "firebase-admin/firestore";
 import { getAdminDb } from "@/server/firebase-admin";
 import type { ApprovalRequest, ApprovalStatus } from "@/types";
 
@@ -59,6 +60,11 @@ export interface ApprovalRepository {
     decision: "approved" | "rejected";
     decidedVia: "web" | "telegram" | "whatsapp";
     nowIso: string;
+    onApprovedInTx?: (
+      tx: Transaction,
+      approval: ApprovalRequest
+    ) => Promise<Partial<ApprovalRequest> | void>;
+    onRejectedInTx?: (tx: Transaction, approval: ApprovalRequest) => Promise<void>;
   }): Promise<ApprovalRequest>;
   consumeAtomically(params: {
     id: string;
@@ -66,6 +72,7 @@ export interface ApprovalRepository {
     expectedActionType: string;
     expectedPayload: Record<string, unknown>;
     nowIso: string;
+    tx?: Transaction;
   }): Promise<ApprovalRequest>;
 }
 
@@ -128,6 +135,11 @@ export class FirestoreApprovalRepository implements ApprovalRepository {
     decision: "approved" | "rejected";
     decidedVia: "web" | "telegram" | "whatsapp";
     nowIso: string;
+    onApprovedInTx?: (
+      tx: Transaction,
+      approval: ApprovalRequest
+    ) => Promise<Partial<ApprovalRequest> | void>;
+    onRejectedInTx?: (tx: Transaction, approval: ApprovalRequest) => Promise<void>;
   }): Promise<ApprovalRequest> {
     const db = getAdminDb();
     const ref = db.collection("approvalRequests").doc(params.id);
@@ -158,13 +170,21 @@ export class FirestoreApprovalRepository implements ApprovalRepository {
         );
       }
 
-      const updated: ApprovalRequest = {
+      let updated: ApprovalRequest = {
         ...existing,
         status: params.decision,
         decidedAt: params.nowIso,
         decidedBy: params.userId,
         decidedVia: params.decidedVia,
       };
+      if (params.decision === "approved" && params.onApprovedInTx) {
+        const patch = await params.onApprovedInTx(tx, updated);
+        if (patch) {
+          updated = { ...updated, ...patch };
+        }
+      } else if (params.decision === "rejected" && params.onRejectedInTx) {
+        await params.onRejectedInTx(tx, updated);
+      }
       tx.set(ref, stripUndefined(updated), { merge: true });
       return updated;
     });
@@ -176,11 +196,12 @@ export class FirestoreApprovalRepository implements ApprovalRepository {
     expectedActionType: string;
     expectedPayload: Record<string, unknown>;
     nowIso: string;
+    tx?: Transaction;
   }): Promise<ApprovalRequest> {
     const db = getAdminDb();
     const ref = db.collection("approvalRequests").doc(params.id);
 
-    return db.runTransaction(async (tx) => {
+    const run = async (tx: Transaction): Promise<ApprovalRequest> => {
       const snap = await tx.get(ref);
       if (!snap.exists) {
         throw new ApprovalServiceError(404, "approval_not_found", "Approval request not found.");
@@ -218,7 +239,9 @@ export class FirestoreApprovalRepository implements ApprovalRepository {
       const consumed: ApprovalRequest = { ...existing, consumedAt: params.nowIso };
       tx.set(ref, stripUndefined(consumed), { merge: true });
       return consumed;
-    });
+    };
+
+    return params.tx ? run(params.tx) : db.runTransaction(run);
   }
 }
 
@@ -307,6 +330,11 @@ export async function decideApprovalRequestForOwner(
     decidedVia?: "web" | "telegram" | "whatsapp";
     repo?: ApprovalRepository;
     now?: Date;
+    onApprovedInTx?: (
+      tx: Transaction,
+      approval: ApprovalRequest
+    ) => Promise<Partial<ApprovalRequest> | void>;
+    onRejectedInTx?: (tx: Transaction, approval: ApprovalRequest) => Promise<void>;
   }
 ): Promise<ApprovalRequest> {
   const repo = options?.repo || new FirestoreApprovalRepository();
@@ -317,6 +345,8 @@ export async function decideApprovalRequestForOwner(
     decision,
     decidedVia: options?.decidedVia || "web",
     nowIso,
+    onApprovedInTx: options?.onApprovedInTx,
+    onRejectedInTx: options?.onRejectedInTx,
   });
 }
 
@@ -329,7 +359,7 @@ export async function verifyAndConsumeApproval(
   approvalId: string,
   expectedActionType: string,
   expectedPayload: Record<string, unknown>,
-  options?: { repo?: ApprovalRepository; now?: Date }
+  options?: { repo?: ApprovalRepository; now?: Date; tx?: Transaction }
 ): Promise<ApprovalRequest> {
   const repo = options?.repo || new FirestoreApprovalRepository();
   return repo.consumeAtomically({
@@ -338,6 +368,7 @@ export async function verifyAndConsumeApproval(
     expectedActionType,
     expectedPayload,
     nowIso: (options?.now || new Date()).toISOString(),
+    tx: options?.tx,
   });
 }
 

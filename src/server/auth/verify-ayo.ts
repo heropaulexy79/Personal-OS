@@ -1,6 +1,17 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getAdminDb, isFirebaseAdminConfigured } from "@/server/firebase-admin";
+import {
+  FirestoreServiceIdentityStore,
+  hashApiKeySha256,
+  resolveSigningSecretRef,
+  type ServiceIdentityStore,
+} from "@/server/auth/service-identity-store";
+import {
+  FirestoreRateLimiter,
+  type RateLimiter,
+} from "@/server/rate-limit";
+import type { ServiceActorName } from "@/types";
 
 if (typeof window !== "undefined") {
   throw new Error("src/server/auth/verify-ayo.ts must never be imported in browser code.");
@@ -20,7 +31,17 @@ export type AyoScope =
   | "reviews:write"
   | "approvals:read"
   | "approvals:write"
-  | "workflows:write";
+  | "workflows:write"
+  | "agency:opportunities:read"
+  | "agency:opportunities:write"
+  | "agency:contacts:read"
+  | "agency:contacts:write"
+  | "agency:activities:read"
+  | "agency:activities:write"
+  | "agency:proposals:read"
+  | "agency:proposals:write"
+  | "agency:finance:read"
+  | "agency:executions:write";
 
 const TIMESTAMP_WINDOW_SECONDS = 5 * 60; // 5 minutes
 const NONCE_TTL_MS = 10 * 60 * 1000; // 10 minutes (2x timestamp window)
@@ -212,6 +233,10 @@ export function loadAyoEnvConfig(
 
 export interface VerifiedAyoContext {
   actor: "ayo";
+  /** Specific authenticated service identity name (legacy env fallback uses "ayo_default"). */
+  actorName?: ServiceActorName;
+  /** Key ID from `X-Ayo-Key-Id` when authenticated via `serviceIdentities`. */
+  keyId?: string;
   /** Authoritative userId resolved exclusively from server configuration (never from request body). */
   userId: string;
   requestId: string;
@@ -224,10 +249,13 @@ export type VerifyAyoResult =
   | { ok: true; context: VerifiedAyoContext }
   | {
       ok: false;
-      status: 401 | 403 | 503;
+      status: 401 | 403 | 429 | 503;
       code:
         | "ayo_not_configured"
         | "ayo_revoked"
+        | "identity_not_found"
+        | "identity_revoked"
+        | "secret_ref_missing"
         | "missing_api_key"
         | "invalid_api_key"
         | "missing_signature_headers"
@@ -237,8 +265,10 @@ export type VerifyAyoResult =
         | "reused_nonce"
         | "invalid_signature"
         | "insufficient_scope"
+        | "rate_limited"
         | "nonce_store_error";
       message: string;
+      retryAfterSeconds?: number;
     };
 
 export async function verifyAyoRequest(
@@ -248,27 +278,132 @@ export async function verifyAyoRequest(
     rawBody?: string;
     nowMs?: number;
     nonceStore?: NonceStore;
+    identityStore?: ServiceIdentityStore;
+    rateLimiter?: RateLimiter;
     env?: Record<string, string | undefined>;
   }
 ): Promise<VerifyAyoResult> {
-  const envResult = loadAyoEnvConfig(options?.env);
-  if (!envResult.ok) {
-    return {
-      ok: false,
-      status: 503,
-      code: "ayo_not_configured",
-      message: "Ayo server authentication is not configured.",
-    };
-  }
-
-  const { config } = envResult;
-  if (config.revoked) {
+  const env = options?.env ?? process.env;
+  const globalRevoked = cleanEnv(env.AYO_AUTH_DISABLED).toLowerCase() === "true";
+  if (globalRevoked) {
     return {
       ok: false,
       status: 403,
       code: "ayo_revoked",
       message: "Ayo API credentials have been revoked.",
     };
+  }
+
+  const keyIdHeader = req.headers.get("x-ayo-key-id")?.trim() || "";
+  let actorName: ServiceActorName = "ayo_default";
+  let resolvedKeyId: string | undefined;
+  let targetUserId = "";
+  let allowedScopes: Set<string>;
+  let signingSecrets: string[] = [];
+  let rateLimitPerMinute = 0;
+  let keyMatches: (providedKey: string) => boolean;
+
+  if (keyIdHeader) {
+    // ---- Phase 0 Multi-Agent Path: uncached strong read on `serviceIdentities/{keyId}` ----
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(keyIdHeader)) {
+      return {
+        ok: false,
+        status: 401,
+        code: "invalid_api_key",
+        message: "Malformed X-Ayo-Key-Id header.",
+      };
+    }
+
+    if (!options?.identityStore && !isFirebaseAdminConfigured()) {
+      return {
+        ok: false,
+        status: 503,
+        code: "ayo_not_configured",
+        message: "Service identity store is not configured.",
+      };
+    }
+
+    const identityStore = options?.identityStore || new FirestoreServiceIdentityStore();
+    const identity = await identityStore.getByKeyId(keyIdHeader);
+    if (!identity) {
+      return {
+        ok: false,
+        status: 401,
+        code: "identity_not_found",
+        message: "Unknown service identity.",
+      };
+    }
+
+    if (!identity.enabled || Boolean(identity.revokedAt)) {
+      return {
+        ok: false,
+        status: 403,
+        code: "identity_revoked",
+        message: "Service identity has been revoked or disabled.",
+      };
+    }
+
+    // Resolve signing secret(s) strictly by Vercel env var NAME (never stored in Firestore)
+    const primarySecret = resolveSigningSecretRef(identity.signingSecretRef, env);
+    if (!primarySecret.ok) {
+      return {
+        ok: false,
+        status: 503,
+        code: "secret_ref_missing",
+        message: `Signing secret reference "${primarySecret.missingRef}" is not configured.`,
+      };
+    }
+    signingSecrets = [primarySecret.secret];
+    if (identity.previousSigningSecretRef) {
+      const prevSecret = resolveSigningSecretRef(identity.previousSigningSecretRef, env);
+      if (prevSecret.ok) {
+        signingSecrets.push(prevSecret.secret);
+      }
+    }
+
+    const validKeyHashes = [
+      identity.apiKeyHashSha256.toLowerCase(),
+      ...(identity.previousApiKeyHashSha256
+        ? [identity.previousApiKeyHashSha256.toLowerCase()]
+        : []),
+    ];
+    keyMatches = (providedKey: string) => {
+      const providedHash = hashApiKeySha256(providedKey).toLowerCase();
+      return validKeyHashes.some((h) => timingSafeEqualString(providedHash, h));
+    };
+
+    actorName = identity.actorName;
+    resolvedKeyId = identity.keyId;
+    targetUserId = identity.targetUserId;
+    allowedScopes = new Set(identity.allowedScopes);
+    rateLimitPerMinute = Math.max(0, identity.rateLimitPerMinute || 0);
+  } else {
+    // ---- Temporary Legacy Fallback (retired after Phase 5 runs 7 clean days w/o legacy calls) ----
+    const envResult = loadAyoEnvConfig(env);
+    if (!envResult.ok) {
+      return {
+        ok: false,
+        status: 503,
+        code: "ayo_not_configured",
+        message: "Ayo server authentication is not configured.",
+      };
+    }
+
+    const { config } = envResult;
+    if (config.revoked) {
+      return {
+        ok: false,
+        status: 403,
+        code: "ayo_revoked",
+        message: "Ayo API credentials have been revoked.",
+      };
+    }
+
+    signingSecrets = config.signingSecrets;
+    targetUserId = config.targetUserId;
+    allowedScopes = config.allowedScopes;
+    keyMatches = (providedKey: string) =>
+      config.apiKeys.some((validKey) => timingSafeEqualString(providedKey, validKey));
   }
 
   // 1. Validate Bearer API Key using timing-safe comparison (supports primary + rotation key)
@@ -284,10 +419,7 @@ export async function verifyAyoRequest(
   }
 
   const providedKey = authParts[1];
-  const keyMatched = config.apiKeys.some((validKey) =>
-    timingSafeEqualString(providedKey, validKey)
-  );
-  if (!keyMatched) {
+  if (!keyMatches(providedKey)) {
     return {
       ok: false,
       status: 401,
@@ -353,7 +485,7 @@ export async function verifyAyoRequest(
     rawBody,
   });
 
-  const signatureMatched = config.signingSecrets.some((secret) => {
+  const signatureMatched = signingSecrets.some((secret) => {
     const expected = computeAyoSignature(canonical, secret);
     return timingSafeEqualHex(signature, expected);
   });
@@ -367,8 +499,8 @@ export async function verifyAyoRequest(
     };
   }
 
-  // 6. Validate required permission scope (before consuming nonce? No, after signature proves authenticity)
-  if (!config.allowedScopes.has(requiredScope)) {
+  // 6. Validate required permission scope
+  if (!allowedScopes.has(requiredScope)) {
     return {
       ok: false,
       status: 403,
@@ -377,9 +509,30 @@ export async function verifyAyoRequest(
     };
   }
 
-  // 7. Claim nonce atomically to prevent replay attacks
+  // 7. Enforce durable per-identity rate limit when configured (or injected)
+  const effectiveRateLimiter =
+    options?.rateLimiter ||
+    (resolvedKeyId && isFirebaseAdminConfigured() ? new FirestoreRateLimiter() : null);
+  if (effectiveRateLimiter && rateLimitPerMinute > 0) {
+    const rl = await effectiveRateLimiter.check(
+      resolvedKeyId || actorName,
+      { maxRequests: rateLimitPerMinute, windowMs: 60_000 },
+      nowMs
+    );
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "Service identity rate limit exceeded.",
+        retryAfterSeconds: rl.retryAfterSeconds,
+      };
+    }
+  }
+
+  // 8. Claim nonce atomically to prevent replay attacks
   const nonceStore = options?.nonceStore || getDefaultNonceStore();
-  const nonceHash = sha256Hex(`${config.targetUserId}:${nonce}`);
+  const nonceHash = sha256Hex(`${targetUserId}:${nonce}`);
   let claimed: boolean;
   try {
     claimed = await nonceStore.claim(nonceHash, nowMs + NONCE_TTL_MS);
@@ -417,9 +570,11 @@ export async function verifyAyoRequest(
     ok: true,
     context: {
       actor: "ayo",
-      userId: config.targetUserId,
+      actorName,
+      ...(resolvedKeyId ? { keyId: resolvedKeyId } : {}),
+      userId: targetUserId,
       requestId,
-      grantedScopes: Array.from(config.allowedScopes),
+      grantedScopes: Array.from(allowedScopes),
       channel,
       rawBody,
     },
@@ -438,6 +593,9 @@ export function ayoAuthErrorResponse(
       status: result.status,
       headers: {
         "Cache-Control": "no-store",
+        ...(result.status === 429 && result.retryAfterSeconds
+          ? { "Retry-After": String(result.retryAfterSeconds) }
+          : {}),
       },
     }
   );

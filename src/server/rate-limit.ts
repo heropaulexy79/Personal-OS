@@ -92,3 +92,111 @@ export function extractClientIp(req: Request): string {
   return "unknown";
 }
 
+/**
+ * Replaceable async rate-limiter interface (Phase 0: Firestore minute-bucket counters;
+ * can be swapped to Upstash Redis without changing API routes).
+ */
+export interface RateLimiter {
+  check(
+    bucketKey: string,
+    config: RateLimitConfig,
+    nowMs?: number
+  ): Promise<RateLimitResult>;
+}
+
+export class MemoryRateLimiter implements RateLimiter {
+  private buckets = new Map<string, BucketEntry>();
+
+  async check(
+    bucketKey: string,
+    config: RateLimitConfig,
+    nowMs: number = Date.now()
+  ): Promise<RateLimitResult> {
+    const windowStart = nowMs - config.windowMs;
+    const entry = this.buckets.get(bucketKey) || { timestamps: [] };
+    entry.timestamps = entry.timestamps.filter((ts) => ts > windowStart);
+
+    if (entry.timestamps.length >= config.maxRequests) {
+      const oldest = entry.timestamps[0] || nowMs;
+      const resetAtMs = oldest + config.windowMs;
+      this.buckets.set(bucketKey, entry);
+      return {
+        allowed: false,
+        limit: config.maxRequests,
+        remaining: 0,
+        resetAtMs,
+        retryAfterSeconds: Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)),
+      };
+    }
+
+    entry.timestamps.push(nowMs);
+    this.buckets.set(bucketKey, entry);
+    return {
+      allowed: true,
+      limit: config.maxRequests,
+      remaining: Math.max(0, config.maxRequests - entry.timestamps.length),
+      resetAtMs: nowMs + config.windowMs,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  clear(): void {
+    this.buckets.clear();
+  }
+}
+
+/**
+ * Firestore-backed minute-bucket rate limiter (`rateLimitBuckets/{key}_{YYYYMMDDHHmm}`).
+ * Configure Firestore TTL policy on `expiresAt` (1h TTL) for automatic cleanup.
+ */
+export class FirestoreRateLimiter implements RateLimiter {
+  async check(
+    bucketKey: string,
+    config: RateLimitConfig,
+    nowMs: number = Date.now()
+  ): Promise<RateLimitResult> {
+    // Lazy-import to avoid circular initialization issues in unit tests
+    const { getAdminDb } = await import("@/server/firebase-admin");
+    const db = getAdminDb();
+
+    const windowMs = Math.max(1000, config.windowMs);
+    const windowIdx = Math.floor(nowMs / windowMs);
+    const resetAtMs = (windowIdx + 1) * windowMs;
+    const safeKey = bucketKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100);
+    const docId = `${safeKey}_${windowIdx}`;
+    const ref = db.collection("rateLimitBuckets").doc(docId);
+
+    return db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const currentCount = snap.exists ? Number(snap.data()?.count || 0) : 0;
+
+      if (currentCount >= config.maxRequests) {
+        return {
+          allowed: false,
+          limit: config.maxRequests,
+          remaining: 0,
+          resetAtMs,
+          retryAfterSeconds: Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)),
+        };
+      }
+
+      const nextCount = currentCount + 1;
+      tx.set(ref, {
+        id: docId,
+        bucketKey: safeKey,
+        count: nextCount,
+        windowIdx,
+        expiresAt: new Date(resetAtMs + 60 * 60 * 1000), // +1h TTL buffer
+      });
+
+      return {
+        allowed: true,
+        limit: config.maxRequests,
+        remaining: Math.max(0, config.maxRequests - nextCount),
+        resetAtMs,
+        retryAfterSeconds: 0,
+      };
+    });
+  }
+}
+
