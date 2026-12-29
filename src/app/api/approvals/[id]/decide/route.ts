@@ -6,6 +6,8 @@ import {
   ApprovalServiceError,
   decideApprovalRequestForOwner,
 } from "@/server/services/approval-service";
+import { createExecutionFromApprovalInTx } from "@/server/services/agency-execution-service";
+import { AgencyServiceError } from "@/server/services/agency-errors";
 
 const DecideBodySchema = z
   .object({
@@ -54,7 +56,11 @@ export async function POST(
       verified.user.uid,
       id,
       parsed.data.decision,
-      { decidedVia: "web" }
+      {
+        decidedVia: "web",
+        onApprovedInTx: async (tx, approved) =>
+          createExecutionFromApprovalInTx(tx, approved),
+      }
     );
 
     await recordActivityLog({
@@ -74,6 +80,12 @@ export async function POST(
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
+    if (err instanceof AgencyServiceError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     const status = err instanceof ApprovalServiceError ? err.status : 500;
     const code = err instanceof ApprovalServiceError ? err.code : "internal_error";
     const message =

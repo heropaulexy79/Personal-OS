@@ -41,6 +41,7 @@ export type AyoScope =
   | "agency:proposals:read"
   | "agency:proposals:write"
   | "agency:finance:read"
+  | "agency:executions:read"
   | "agency:executions:write";
 
 const TIMESTAMP_WINDOW_SECONDS = 5 * 60; // 5 minutes
