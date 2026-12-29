@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Bell,
+  Briefcase,
   Download,
   LogOut,
   RotateCcw,
@@ -15,6 +17,8 @@ import {
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
 import { authFetch } from "@/lib/api-client";
+import { agencyApiFetch, newIdempotencyKey } from "@/lib/agency-client";
+import { isAgencyCrmEnabled } from "@/lib/agency-feature";
 import { usePWA } from "@/components/pwa/PWARegister";
 import {
   Badge,
@@ -61,7 +65,58 @@ export default function SettingsPage() {
   const [prefs, setPrefs] = useState<UserPreferences>(data.preferences);
   const [aiStatus, setAiStatus] = useState<AIStatusInfo | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [agencyTargetNgn, setAgencyTargetNgn] = useState("2000000");
+  const [agencyTaxBps, setAgencyTaxBps] = useState("0");
+  const [agencyTaxLabel, setAgencyTaxLabel] = useState("VAT");
+  const [agencySaving, setAgencySaving] = useState(false);
   const { canInstall, isInstalled, isIOS, triggerInstall } = usePWA();
+
+  useEffect(() => {
+    if (!isAgencyCrmEnabled() || isDemo) return;
+    agencyApiFetch<{
+      settings: {
+        monthlyRevenueTargetNgnKobo: number;
+        defaultTaxRateBps: number;
+        defaultTaxLabel: string;
+      };
+    }>("/api/agency/settings")
+      .then((res) => {
+        setAgencyTargetNgn(String(Math.round(res.settings.monthlyRevenueTargetNgnKobo / 100)));
+        setAgencyTaxBps(String(res.settings.defaultTaxRateBps));
+        setAgencyTaxLabel(res.settings.defaultTaxLabel || "VAT");
+      })
+      .catch(() => {});
+  }, [isDemo]);
+
+  const handleSaveAgencySettings = async () => {
+    if (isDemo) {
+      showToast("Agency settings are read-only in Demo Mode", "error");
+      return;
+    }
+    const targetMajor = Number(agencyTargetNgn);
+    const taxBps = Number(agencyTaxBps);
+    if (!Number.isFinite(targetMajor) || targetMajor <= 0) {
+      showToast("Monthly revenue target must be a positive NGN amount", "error");
+      return;
+    }
+    setAgencySaving(true);
+    try {
+      await agencyApiFetch("/api/agency/settings", {
+        method: "PATCH",
+        headers: { "Idempotency-Key": newIdempotencyKey("set") },
+        body: JSON.stringify({
+          monthlyRevenueTargetNgnKobo: Math.round(targetMajor * 100),
+          defaultTaxRateBps: Math.max(0, Math.min(5000, Math.round(taxBps || 0))),
+          defaultTaxLabel: agencyTaxLabel.trim() || "VAT",
+        }),
+      });
+      showToast("Agency CRM settings saved", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to save Agency settings", "error");
+    } finally {
+      setAgencySaving(false);
+    }
+  };
 
   useEffect(() => {
     setName(data.profile.name);
@@ -472,6 +527,66 @@ export default function SettingsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Agency CRM Settings */}
+      {isAgencyCrmEnabled() && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Briefcase className="h-4 w-4 text-[var(--accent)]" />
+                Agency CRM Defaults
+              </CardTitle>
+              <CardDescription>
+                Monthly cash-basis revenue target (NGN), default invoice tax, and period close
+              </CardDescription>
+            </div>
+            <Link href="/agency/finance" className="text-xs font-medium text-[var(--accent)] hover:underline">
+              Period Close →
+            </Link>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Monthly Target (NGN)
+                </label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={agencyTargetNgn}
+                  onChange={(e) => setAgencyTargetNgn(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Default Tax Rate (bps)
+                </label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  value={agencyTaxBps}
+                  onChange={(e) => setAgencyTaxBps(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Tax Label
+                </label>
+                <Input
+                  value={agencyTaxLabel}
+                  onChange={(e) => setAgencyTaxLabel(e.target.value)}
+                />
+              </div>
+            </div>
+            <Button size="sm" disabled={agencySaving || isDemo} onClick={() => void handleSaveAgencySettings()}>
+              <Save className="h-3.5 w-3.5" />
+              {agencySaving ? "Saving..." : "Save Agency Defaults"}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Account, Firebase & Data Ownership */}
       <Card>

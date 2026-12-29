@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   BookOpen,
+  Briefcase,
   CalendarDays,
   CheckSquare,
   Compass,
@@ -31,6 +32,7 @@ import {
 import { useOS } from "@/context/OSContext";
 import { usePWA } from "@/components/pwa/PWARegister";
 import { cn } from "@/lib/utils";
+import { isAgencyCrmEnabled } from "@/lib/agency-feature";
 import { AuthGate } from "./AuthGate";
 import { QuickCaptureModal } from "@/components/ai/QuickCaptureModal";
 import { AssistantPanel } from "@/components/ai/AssistantPanel";
@@ -45,6 +47,9 @@ const NAV_ITEMS = [
   { href: "/planner", label: "Daily Planner", icon: CalendarDays },
   { href: "/tasks", label: "Tasks", icon: CheckSquare },
   { href: "/commitments", label: "Commitments", icon: Handshake },
+  ...(isAgencyCrmEnabled()
+    ? [{ href: "/agency", label: "Agency CRM", icon: Briefcase }]
+    : []),
   { href: "/habits", label: "Habits & Routines", icon: Flame },
   { href: "/focus", label: "Focus", icon: Timer },
   { href: "/assistant", label: "AI Assistant", icon: Sparkles },

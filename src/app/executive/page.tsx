@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { addDays, format, parseISO, subDays } from "date-fns";
 import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Briefcase,
   Calendar,
   CheckCircle2,
   Flame,
@@ -17,6 +18,9 @@ import {
   Timer,
 } from "lucide-react";
 import { useOS } from "@/context/OSContext";
+import { agencyApiFetch, type RevenueSummaryResponse } from "@/lib/agency-client";
+import { AGENCY_DEMO_REVENUE_SUMMARY } from "@/lib/agency-demo-data";
+import { formatMinorCurrency, isAgencyCrmEnabled } from "@/lib/agency-feature";
 import { getTodayInTimezone, resolveTimezone } from "@/lib/recurrence";
 import {
   calculateDailyExecutionScore,
@@ -36,7 +40,25 @@ import {
 } from "@/components/ui/primitives";
 
 export default function ExecutiveCommandCentrePage() {
-  const { data } = useOS();
+  const { data, isDemo } = useOS();
+  const [agencyRev, setAgencyRev] = useState<RevenueSummaryResponse | null>(null);
+
+  useEffect(() => {
+    if (!isAgencyCrmEnabled()) return;
+    if (isDemo) {
+      setAgencyRev(AGENCY_DEMO_REVENUE_SUMMARY);
+      return;
+    }
+    let cancelled = false;
+    agencyApiFetch<RevenueSummaryResponse>("/api/agency/revenue/summary")
+      .then((res) => {
+        if (!cancelled) setAgencyRev(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo]);
   const timezone = resolveTimezone(data.preferences.timezone);
   const today = getTodayInTimezone(timezone);
   const todayDateObj = parseISO(today);
@@ -317,6 +339,44 @@ export default function ExecutiveCommandCentrePage() {
           </Link>
         </div>
       </div>
+
+      {/* Agency Cash-Basis Revenue Target KPI */}
+      {isAgencyCrmEnabled() && agencyRev && (
+        <Link href="/agency/finance" className="block">
+          <Card className="p-4 hover:border-[var(--accent)]/50 transition-colors">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <Briefcase className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    Agency Cash-Basis Collections ({agencyRev.month} WAT)
+                  </p>
+                  <p className="text-base font-semibold truncate">
+                    {formatMinorCurrency(agencyRev.cashBasis.netCollectedNgnKobo, "NGN")}{" "}
+                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                      / {formatMinorCurrency(agencyRev.cashBasis.targetNgnKobo, "NGN")}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 sm:w-56 shrink-0">
+                <div className="flex-1">
+                  <ProgressBar
+                    value={Math.max(0, Math.min(100, agencyRev.cashBasis.targetAttainmentPct ?? 0))}
+                  />
+                </div>
+                <Badge tone={(agencyRev.cashBasis.targetAttainmentPct ?? 0) >= 100 ? "success" : "accent"}>
+                  {agencyRev.cashBasis.targetAttainmentPct === null
+                    ? "—"
+                    : `${agencyRev.cashBasis.targetAttainmentPct}%`}
+                </Badge>
+              </div>
+            </div>
+          </Card>
+        </Link>
+      )}
 
       {/* A. Daily Executive Briefing Card */}
       <Card className="p-6 border-[var(--accent)]/25">
